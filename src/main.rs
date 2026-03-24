@@ -1,8 +1,8 @@
 #[macro_use]
 extern crate tracing;
 
-use axum::Router;
 use axum::http::StatusCode;
+use axum::Router;
 use shelfstack::config::Config;
 use shelfstack::problem::Problem;
 use shelfstack::state::{InnerState, StatefulRouter};
@@ -49,7 +49,9 @@ async fn main() {
     let port = config.port.clone(); // get clone before placing into InnerState
     let state = InnerState { config, db: pool };
 
-    let api_routes: StatefulRouter = Router::new().merge(routes::misc::router()); // nesting at root is not supported
+    let api_routes: StatefulRouter = Router::new()
+        .merge(routes::misc::router()) // nesting at root is not supported
+        .nest("/docs", routes::docs::router()); 
     let app = Router::new()
         .layer(CookieManagerLayer::new())
         .nest("/api", api_routes)

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 pub struct Problem {
     pub status_code: StatusCode,
-    pub body: BTreeMap<String, Value>,
+    pub body: BTreeMap<String, Value>, // prefer ordered
 }
 
 impl Problem {
@@ -46,12 +46,12 @@ impl Problem {
         self.with_value("detail", value.into())
     }
 
-    /// Specify an arbitrary value to include in the problem. These values will be included with
+    /// Specify an arbitrary value to include in the [`Problem`]. These values will be included with
     /// the JSON body
     ///
     /// # Parameters
     /// - `key` - The key for the value.
-    /// - `value` - The value itself.
+    /// - `value` - The value itself. Must be a valid JSON [`Value`]
     #[must_use]
     pub fn with_value<K, V>(mut self, key: K, value: V) -> Self
     where

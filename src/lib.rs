@@ -8,3 +8,5 @@ pub mod state;
 pub mod routes;
 
 pub mod problem;
+
+pub(crate) mod domain;

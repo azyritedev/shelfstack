@@ -7,17 +7,38 @@ fn default_port() -> u16 {
     3111
 }
 
-/// Global configuration
+/// Configuration that is actually [Deserialize]d from the environment
+///
+/// This is required to provide some more advanced Defaulting behaviour
 #[derive(Deserialize)]
-pub struct Config {
+struct RawConfig {
     #[serde(default = "default_port")]
     pub port: u16,
     pub database_url: String,
+    pub base_url: Option<String>,
+}
+
+/// Global application configuration
+pub struct Config {
+    pub port: u16,
+    pub database_url: String,
+    pub base_url: String,
 }
 
 impl Config {
     pub fn from_env() -> Result<Self, figment::Error> {
-        Figment::new().merge(Env::raw()).extract()
+        let raw: RawConfig = Figment::new().merge(Env::raw()).extract()?;
+
+        // smarter defaults
+        let base_url = raw.base_url.unwrap_or_else(|| {
+            format!("http://localhost:{}", raw.port)
+        });
+
+        Ok(Self {
+            port: raw.port,
+            database_url: raw.database_url,
+            base_url
+        })
     }
 }
 
