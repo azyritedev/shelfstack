@@ -51,7 +51,8 @@ async fn main() {
 
     let api_routes: StatefulRouter = Router::new()
         .merge(routes::misc::router()) // nesting at root is not supported
-        .nest("/docs", routes::docs::router()); 
+        .nest("/docs", routes::docs::router())
+        .nest("/auth", routes::auth::router());
     let app = Router::new()
         .layer(CookieManagerLayer::new())
         .nest("/api", api_routes)
