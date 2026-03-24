@@ -1,10 +1,19 @@
 #[macro_use]
 extern crate tracing;
 
+use axum::Router;
+use axum::http::StatusCode;
 use shelfstack::config::Config;
-use shelfstack::db;
+use shelfstack::problem::Problem;
+use shelfstack::state::{InnerState, StatefulRouter};
+use shelfstack::{db, routes};
 use std::process::exit;
 use std::sync::Arc;
+use tower_cookies::CookieManagerLayer;
+
+async fn not_found_handler() -> Problem {
+    Problem::new(StatusCode::NOT_FOUND).with_title("Not Found")
+}
 
 #[tokio::main]
 async fn main() {
@@ -22,6 +31,7 @@ async fn main() {
     }));
     info!("loaded configuration");
 
+    info!("connecting to database...");
     let pool = db::connect(&config.database_url)
         .await
         .unwrap_or_else(|err| {
@@ -35,4 +45,34 @@ async fn main() {
         error!(%err, "failed to perform migrations");
         exit(1);
     };
+
+    let port = config.port.clone(); // get clone before placing into InnerState
+    let state = InnerState { config, db: pool };
+
+    let api_routes: StatefulRouter = Router::new().merge(routes::misc::router()); // nesting at root is not supported
+    let app = Router::new()
+        .layer(CookieManagerLayer::new())
+        .nest("/api", api_routes)
+        .fallback(not_found_handler)
+        .with_state(state.into());
+
+    let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", port))
+        .await
+        .unwrap_or_else(|err| {
+            error!(%err, "Failed to bind listener");
+            exit(1);
+        });
+
+    let app_span = info_span!("app");
+    let _enter = app_span.enter();
+
+    info!(
+        "listening on {}",
+        listener
+            .local_addr()
+            .expect("Failed to get listener address")
+    );
+    if let Err(e) = axum::serve(listener, app).await {
+        error!("server error: {}", e);
+    }
 }
