@@ -2,5 +2,7 @@
 <project version="4">
   <component name="DataSourcePerFileMappings">
     <file url="file://$PROJECT_DIR$/migrations/20260317000412_init.sql" value="69eaaeb0-b49e-4429-ae12-ade83a670c7c" />
+    <file url="file://$PROJECT_DIR$/migrations/20260412053737_cookies.sql" value="69eaaeb0-b49e-4429-ae12-ade83a670c7c" />
+    <file url="file://$PROJECT_DIR$/src/routes/auth.rs" value="69eaaeb0-b49e-4429-ae12-ade83a670c7c" />
   </component>
 </project>

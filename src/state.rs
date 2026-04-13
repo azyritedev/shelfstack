@@ -1,14 +1,12 @@
-use crate::config::ArcConfig;
-use axum::extract::{FromRef, FromRequestParts};
-use axum::http::request::Parts;
+use crate::config::{Config};
 use axum::{Router, extract::State};
 use sqlx::PgPool;
-use std::convert::Infallible;
 use std::ops::Deref;
 use std::sync::Arc;
 
 pub type StatefulRouter = Router<AppState>;
-pub type ArcState = State<AppState>;
+
+pub type WrappedState = State<AppState>;
 
 /// New-type wrapper for [`InnerState`].
 ///
@@ -31,19 +29,19 @@ impl From<InnerState> for AppState {
     }
 }
 
-impl<S> FromRequestParts<S> for AppState
-where
-    Self: FromRef<S>,
-    S: Send + Sync,
-{
-    type Rejection = Infallible;
-
-    async fn from_request_parts(_parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        Ok(Self::from_ref(state))
-    }
-}
+// impl<S> FromRequestParts<S> for AppState
+// where
+//     Self: FromRef<S>,
+//     S: Send + Sync,
+// {
+//     type Rejection = Infallible;
+//
+//     async fn from_request_parts(_parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+//         Ok(Self::from_ref(state))
+//     }
+// }
 
 pub struct InnerState {
-    pub config: ArcConfig,
+    pub config: Config,
     pub db: PgPool,
 }

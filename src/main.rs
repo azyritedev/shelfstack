@@ -8,8 +8,6 @@ use shelfstack::problem::Problem;
 use shelfstack::state::{InnerState, StatefulRouter};
 use shelfstack::{db, routes};
 use std::process::exit;
-use std::sync::Arc;
-use tower_cookies::CookieManagerLayer;
 
 async fn not_found_handler() -> Problem {
     Problem::new(StatusCode::NOT_FOUND).with_title("Not Found")
@@ -25,11 +23,12 @@ async fn main() {
 
     info!("hello shelfstack");
 
-    let config = Arc::new(Config::from_env().unwrap_or_else(|err| {
+    let config = Config::from_env().unwrap_or_else(|err| {
         error!(%err, "Failed to setup configuration");
         exit(2);
-    }));
+    });
     info!("loaded configuration");
+    info!("base url set to {}", config.base_url);
 
     info!("connecting to database...");
     let pool = db::connect(&config.database_url)
@@ -54,7 +53,6 @@ async fn main() {
         .nest("/docs", routes::docs::router())
         .nest("/auth", routes::auth::router());
     let app = Router::new()
-        .layer(CookieManagerLayer::new())
         .nest("/api", api_routes)
         .fallback(not_found_handler)
         .with_state(state.into());

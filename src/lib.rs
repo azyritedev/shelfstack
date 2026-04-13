@@ -10,3 +10,4 @@ pub mod routes;
 pub mod problem;
 
 pub(crate) mod domain;
+pub(crate) mod extractors;

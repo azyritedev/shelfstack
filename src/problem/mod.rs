@@ -1,10 +1,13 @@
 //! Implementation of RFC 9457 (Problem Details for HTTP APIs)
 
+pub mod types;
+
 use axum::Json;
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderValue, StatusCode, header, Uri};
 use axum::response::{IntoResponse, Response};
 use serde_json::Value;
 use std::collections::BTreeMap;
+use crate::problem::types::ProblemType;
 
 pub struct Problem {
     pub status_code: StatusCode,
@@ -21,6 +24,20 @@ impl Problem {
             status_code: status_code.into(),
             body: BTreeMap::new(),
         }
+    }
+
+    /// Specify the type member to attach to this problem. This field must be a URI if specified in
+    /// accordance to RFC 9457
+    #[must_use]
+    pub fn with_type(self, base_url: &Uri, path: ProblemType) -> Self
+    {
+        let parts = base_url.clone().into_parts();
+        let uri =  Uri::builder()
+            .scheme(parts.scheme.unwrap())
+            .authority(parts.authority.unwrap())
+            .path_and_query(path)
+            .build().expect("Failed to build Problem type URI");
+        self.with_value("type", format!("{uri}"))
     }
 
     /// Specify the "title" to use for the problem.
