@@ -2,6 +2,7 @@ use figment::Figment;
 use figment::providers::Env;
 use serde::Deserialize;
 use std::sync::Arc;
+use axum::http::Uri;
 
 fn default_port() -> u16 {
     3111
@@ -15,14 +16,15 @@ struct RawConfig {
     #[serde(default = "default_port")]
     pub port: u16,
     pub database_url: String,
-    pub base_url: Option<String>,
+    #[serde(with = "http_serde::option::uri")]
+    pub base_url: Option<Uri>,
 }
 
 /// Global application configuration
 pub struct Config {
     pub port: u16,
     pub database_url: String,
-    pub base_url: String,
+    pub base_url: Uri,
 }
 
 impl Config {
@@ -31,7 +33,7 @@ impl Config {
 
         // smarter defaults
         let base_url = raw.base_url.unwrap_or_else(|| {
-            format!("http://localhost:{}", raw.port)
+            format!("http://localhost:{}", raw.port).parse().unwrap() // should never fail
         });
 
         Ok(Self {
