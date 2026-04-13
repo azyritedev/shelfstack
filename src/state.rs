@@ -4,6 +4,7 @@ use axum::http::request::Parts;
 use axum::{Router, extract::State};
 use sqlx::PgPool;
 use std::convert::Infallible;
+use std::ops::Deref;
 use std::sync::Arc;
 
 pub type StatefulRouter = Router<AppState>;
@@ -14,6 +15,15 @@ pub type ArcState = State<AppState>;
 /// Required by axum to be [Clone]-able thus an [`Arc`] is used
 #[derive(Clone)]
 pub struct AppState(Arc<InnerState>);
+
+/// Required to avoid having to write `state.0.prop` every time (removes need to call `.0`)
+impl Deref for AppState {
+    type Target = InnerState;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
 
 impl From<InnerState> for AppState {
     fn from(inner: InnerState) -> Self {
