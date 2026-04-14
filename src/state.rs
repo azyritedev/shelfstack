@@ -1,8 +1,11 @@
+use std::convert::Infallible;
 use crate::config::{Config};
 use axum::{Router, extract::State};
 use sqlx::PgPool;
 use std::ops::Deref;
 use std::sync::Arc;
+use axum::extract::{FromRef, FromRequestParts};
+use axum::http::request::Parts;
 
 pub type StatefulRouter = Router<AppState>;
 
@@ -29,17 +32,18 @@ impl From<InnerState> for AppState {
     }
 }
 
-// impl<S> FromRequestParts<S> for AppState
-// where
-//     Self: FromRef<S>,
-//     S: Send + Sync,
-// {
-//     type Rejection = Infallible;
-//
-//     async fn from_request_parts(_parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-//         Ok(Self::from_ref(state))
-//     }
-// }
+// Required for guards to function properly
+impl<S> FromRequestParts<S> for AppState
+where
+    Self: FromRef<S>,
+    S: Send + Sync,
+{
+    type Rejection = Infallible;
+
+    async fn from_request_parts(_parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        Ok(Self::from_ref(state))
+    }
+}
 
 pub struct InnerState {
     pub config: Config,

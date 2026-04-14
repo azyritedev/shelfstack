@@ -9,9 +9,10 @@ use strum::{Display, IntoStaticStr};
 #[serde(rename_all = "kebab-case")]
 #[strum(serialize_all = "kebab-case")]
 pub enum ProblemType {
-    JsonDeserializationError,
     AuthRequired,
     AuthLoginIncorrect,
+    JsonDeserializationError,
+    InternalServerError
 }
 
 impl ProblemType {
@@ -26,9 +27,10 @@ impl ProblemType {
     /// the problem type URI
     pub const fn description(self) -> &'static str {
         match self {
-            Self::JsonDeserializationError => "JSON deserialization error",
             Self::AuthRequired => "This resource requires authentication, and you are not authenticated",
             Self::AuthLoginIncorrect => "User ID or password was incorrect",
+            Self::JsonDeserializationError => "JSON deserialization error",
+            Self::InternalServerError => "Internal server error",
         }
     }
 }

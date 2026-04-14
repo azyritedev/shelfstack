@@ -1,22 +1,16 @@
-use axum::{Router};
+use crate::domain::auth::{AuthCookie, LoginRequest};
+use crate::extractors::json::Json;
+use crate::problem::types::ProblemType;
+use crate::problem::Problem;
+use crate::state::{AppState, StatefulRouter, WrappedState};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::post;
+use axum::routing::{get, post};
+use axum::Router;
 use axum_extra::extract::cookie::{Cookie, SameSite};
 use axum_extra::extract::CookieJar;
-use rand::distr::SampleString;
-use sha2::{Digest, Sha256};
-use time::{Duration, OffsetDateTime};
-use crate::domain::auth::LoginRequest;
-use crate::extractors::json::Json;
-use crate::problem::Problem;
-use crate::problem::types::ProblemType;
-use crate::state::{WrappedState, AppState, StatefulRouter};
-
-// cookie expiry times
-const SLIDING_EXPIRY: Duration = Duration::minutes(15);
-const FIXED_EXPIRY: Duration = Duration::days(7);
+use crate::extractors::guards::MemberGuard;
 
 /// `/login` endpoint: user exchanges username and password for a cookie
 #[axum::debug_handler(state = AppState)]
@@ -46,34 +40,48 @@ async fn login(
     // user is verified, generate cookie
 
     // isolate scope: rng is !Send so it clashes with axum
-    let cookie_text = {
-        // SECURITY: ThreadRng uses a cryptographically-secure PRNG in the background
-        let mut rng = rand::rng();
-        format!("cc_{}", rand::distr::Alphanumeric.sample_string(&mut rng, 64))
-    };
-    let cookie_hash = Sha256::digest(&cookie_text);
-    let now = OffsetDateTime::now_utc();
-    let sliding_expiry = now + SLIDING_EXPIRY;
-    let fixed_expiry = now + FIXED_EXPIRY;
+    let cookie = AuthCookie::generate();
     if let Err(err) = sqlx::query!(r#"
         INSERT INTO cookies (cookie_hash, member_id, sliding_expires_at, fixed_expires_at)
         VALUES ($1, $2, $3, $4);
-    "#, cookie_hash.as_slice(), member_auth.member_id, sliding_expiry, fixed_expiry)
+    "#, &cookie.hash(), member_auth.member_id, cookie.sliding_expiry, cookie.fixed_expiry)
         .execute(&state.db)
         .await {
         error!(%err, "failed to insert cookie for user {}", member_auth.member_id)
     };
 
     (StatusCode::NO_CONTENT, cookies.add(
-        Cookie::build((state.config.auth_cookie_name.clone(), cookie_text))
+        Cookie::build((state.config.auth_cookie_name.clone(), cookie.value))
             .secure(true)
             .http_only(true)
             .same_site(SameSite::Lax)
+            .expires(cookie.fixed_expiry)
             .build()
     )).into_response()
+}
+
+async fn logout(State(state): WrappedState, cookies: CookieJar) -> impl IntoResponse {
+    let mut modified_cookies = cookies;
+    if let Some(cookie) = modified_cookies.get(&state.config.auth_cookie_name) {
+        // delete session in database
+        if let Err(err) = sqlx::query!("DELETE FROM cookies WHERE cookie_hash = $1", &AuthCookie::hash_function(cookie.value()))
+            .execute(&state.db)
+            .await {
+            error!(%err, "failed to delete cookie in db on logout")
+        };
+    };
+    modified_cookies = modified_cookies.remove(state.config.auth_cookie_name.clone()); // no-op if not exists
+
+    (StatusCode::NO_CONTENT, modified_cookies)
+}
+
+async fn whoami(MemberGuard(member): MemberGuard) -> impl IntoResponse {
+    Json(member)
 }
 
 pub fn router() -> StatefulRouter {
     Router::new()
         .route("/login", post(login))
+        .route("/logout", get(logout))
+        .route("/whoami", get(whoami))
 }
