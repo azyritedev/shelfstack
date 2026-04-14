@@ -9,7 +9,7 @@ pub async fn migrate(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {
 }
 
 pub async fn connect(database_url: &str) -> Result<PgPool, sqlx::Error> {
-    let pool = PgPoolOptions::new().connect(database_url).await;
     
-    pool
+    
+    PgPoolOptions::new().connect(database_url).await
 }

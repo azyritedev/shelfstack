@@ -42,7 +42,7 @@ where
     type Rejection = Problem;
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let cookies = CookieJar::from_request_parts(parts, state).await.unwrap(); // Infalliable
-        let state = parts.extract_with_state::<AppState, _>(state).await.map_err(|err| {
+        let state = parts.extract_with_state::<AppState, _>(state).await.map_err(|_err| {
             Problem::new(StatusCode::INTERNAL_SERVER_ERROR).with_title("Internal server error") // state not available to provide base URI
         })?;
 

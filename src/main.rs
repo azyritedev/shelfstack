@@ -45,7 +45,7 @@ async fn main() {
         exit(1);
     };
 
-    let port = config.port.clone(); // get clone before placing into InnerState
+    let port = config.port; // get clone before placing into InnerState
     let state = InnerState { config, db: pool };
 
     let api_routes: StatefulRouter = Router::new()

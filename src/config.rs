@@ -34,6 +34,7 @@ pub struct Config {
 }
 
 impl Config {
+    #[allow(clippy::result_large_err)] // if this function errors, the program crashes, not passed around
     pub fn from_env() -> Result<Self, figment::Error> {
         let raw: RawConfig = Figment::new().merge(Env::raw()).extract()?;
 

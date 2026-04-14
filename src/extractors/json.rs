@@ -52,7 +52,7 @@ where
                 header::CONTENT_TYPE,
                 header::HeaderValue::from_static("application/json; charset=utf-8"),
             )], buf.into_inner().freeze()).into_response(),
-            Err(err) => Problem::new(StatusCode::INTERNAL_SERVER_ERROR).with_title("Failed to serialize JSON").into_response()
+            Err(_err) => Problem::new(StatusCode::INTERNAL_SERVER_ERROR).with_title("Failed to serialize JSON").into_response()
         }
     }
 }
