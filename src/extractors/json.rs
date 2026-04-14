@@ -1,9 +1,13 @@
-use axum::extract::{FromRequest, Request};
-use axum::extract::rejection::JsonRejection;
-use axum::http::StatusCode;
-use crate::problem::Problem;
 use crate::problem::types::ProblemType;
-use crate::state::{AppState};
+use crate::problem::Problem;
+use crate::state::AppState;
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{FromRequest, Request};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use bytes::{BufMut, BytesMut};
+use http_serde::http::header;
+use serde::Serialize;
 
 /// Customized JSON extractor with problem-type response
 pub struct Json<T>(pub T);
@@ -32,5 +36,23 @@ where
             }
         }
 
+    }
+}
+
+impl<T> IntoResponse for Json<T>
+where
+    T: Serialize,
+{
+    fn into_response(self) -> Response {
+        let mut buf = BytesMut::with_capacity(128).writer();
+        let res = serde_json::to_writer(&mut buf, &self.0);
+
+        match res {
+            Ok(()) => ([(
+                header::CONTENT_TYPE,
+                header::HeaderValue::from_static("application/json; charset=utf-8"),
+            )], buf.into_inner().freeze()).into_response(),
+            Err(err) => Problem::new(StatusCode::INTERNAL_SERVER_ERROR).with_title("Failed to serialize JSON").into_response()
+        }
     }
 }
