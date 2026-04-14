@@ -37,14 +37,14 @@ CREATE TABLE collections
     name TEXT NOT NULL
 );
 
-CREATE TYPE member_role AS ENUM ('patron', 'librarian', 'administrator');
+CREATE TYPE member_role AS ENUM ('Patron', 'Librarian', 'Administrator');
 
 CREATE TABLE members
 (
     id         TEXT PRIMARY KEY,
     first_name TEXT                         NOT NULL,
     last_name  TEXT                         NOT NULL,
-    role       member_role DEFAULT 'patron' NOT NULL,
+    role       member_role DEFAULT 'Patron' NOT NULL,
     created_at TIMESTAMPTZ DEFAULT NOW()    NOT NULL
 );
 
