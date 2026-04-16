@@ -26,7 +26,7 @@ impl Isbn13 {
             return Err(Isbn13Error::Format)
         };
 
-        let cleaned_value: String = REPLACER.replace_all(&value, "").into();
+        let cleaned_value: String = REPLACER.replace_all(value, "").into();
         // ISBN-13
         if cleaned_value.len() == 13 {
             // Check EAN GS1 country codes, should be "Bookland" digits, 978 for converted ISBN-10s
@@ -95,7 +95,7 @@ fn isbn13_calc_check(value: &str) -> u64 {
 /// If non-digits are provided such as hyphens
 fn isbn13_check(value: &str) -> bool {
     let check: u64 = value[12..13].parse().unwrap();
-    let calced_check = isbn13_calc_check(&value);
+    let calced_check = isbn13_calc_check(value);
 
     check == calced_check
 }
@@ -124,7 +124,7 @@ fn isbn10_check(value: &str) -> bool {
     }
     sum += check;
 
-    sum % 11 == 0
+    sum.is_multiple_of(11)
 }
 
 #[cfg(test)]
