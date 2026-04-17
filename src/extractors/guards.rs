@@ -51,6 +51,7 @@ where
         };
 
         // Check validity
+        // TODO: Refresh validity 
         let Ok(Some(member)) = sqlx::query_as!(Member,
             r#"
                 -- must NOT use members.*, otherwise sqlx will complain about the roles columns _______________________________ forced type here

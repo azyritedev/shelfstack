@@ -1,3 +1,5 @@
+//! Authentication-related routes handling login, logout and user information
+
 use crate::domain::auth::{AuthCookie, LoginRequest};
 use crate::extractors::json::Json;
 use crate::problem::types::ProblemType;
