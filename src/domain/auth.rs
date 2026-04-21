@@ -20,8 +20,8 @@ pub struct AuthCookie {
 
 impl AuthCookie {
     // cookie expiry times
-    const SLIDING_EXPIRY: Duration = Duration::minutes(15);
-    const FIXED_EXPIRY: Duration = Duration::days(7);
+    pub const SLIDING_EXPIRY: Duration = Duration::minutes(15);
+    pub const FIXED_EXPIRY: Duration = Duration::days(7);
 
     /// Compute the hash of the cookie value
     pub fn hash(&self) -> [u8; 32] {
