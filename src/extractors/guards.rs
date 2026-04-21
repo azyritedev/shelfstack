@@ -3,7 +3,6 @@
 //! Special extractors that "protect" an endpoint by rejecting requests that do not pass certain
 //! conditions (e.g. unauthenticated requests)
 
-use std::convert::Infallible;
 use crate::domain::auth::{AuthCookie, Member, MemberRole};
 use crate::problem::types::ProblemType;
 use crate::problem::Problem;

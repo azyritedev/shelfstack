@@ -2,9 +2,10 @@
 
 use std::sync::LazyLock;
 use regex::Regex;
+use serde::Serialize;
 
 /// Representation of a 13-digit International Standard Book Number (ISBN-13)
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct Isbn13(String);
 
 impl Isbn13 {

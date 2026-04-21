@@ -51,7 +51,8 @@ async fn main() {
     let api_routes: StatefulRouter = Router::new()
         .merge(routes::misc::router()) // nesting at root is not supported
         .nest("/docs", routes::docs::router())
-        .nest("/auth", routes::auth::router());
+        .nest("/auth", routes::auth::router())
+        .nest("/members", routes::member::router());
     let app = Router::new()
         .nest("/api", api_routes)
         .fallback(not_found_handler)

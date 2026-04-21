@@ -1,42 +1,57 @@
-#[derive(Debug)]
+use serde::Serialize;
+use time::OffsetDateTime;
+use crate::domain::auth::Member;
+use crate::domain::isbn::Isbn13;
+
+#[derive(Debug, Serialize)]
 pub struct Collection {
     pub id: String,
     pub name: String,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct Author {
     pub id: String,
     pub first_name: String,
     pub last_name: String,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct BookAuthor {
     pub author: Author,
     pub priority: BookAuthorPriority,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct Book {
     pub id: i32,
+    pub isbn: Isbn13,
     pub title: String,
     pub authors: Vec<BookAuthor>,
     pub collection: Vec<Collection>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub enum BookAuthorPriority {
     Primary,
     Secondary,
     Editor,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Serialize, sqlx::Type)]
+#[sqlx(type_name = "status")]
 pub enum LoanStatus {
     Borrowed,
     Returned,
 }
 
-#[derive(Debug)]
-pub struct Loan {}
+#[derive(Debug, Serialize)]
+pub struct Loan {
+    pub id: String,
+    pub member: Member,
+    pub book: Book,
+    pub created_at: OffsetDateTime,
+    pub due_at: OffsetDateTime,
+    pub status: LoanStatus,
+    pub renew_count: i32,
+}
