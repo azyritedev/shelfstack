@@ -24,7 +24,6 @@ pub struct BookAuthor {
 
 #[derive(Debug, Serialize)]
 pub struct Book {
-    pub id: i32,
     pub isbn: Isbn13,
     pub title: String,
     pub authors: Vec<BookAuthor>,
@@ -36,6 +35,13 @@ pub enum BookAuthorPriority {
     Primary,
     Secondary,
     Editor,
+}
+
+/// Represents a single copy of a book the library holds
+#[derive(Debug, Serialize)]
+pub struct BookCopy {
+    id: i32,
+    book: Book,
 }
 
 #[derive(Debug, Serialize, sqlx::Type)]
@@ -54,4 +60,24 @@ pub struct Loan {
     pub due_at: OffsetDateTime,
     pub status: LoanStatus,
     pub renew_count: i32,
+}
+
+#[derive(Debug, Serialize, sqlx::Type)]
+#[sqlx(type_name = "reservation_status")]
+pub enum ReservationStatus {
+    Pending,
+    Ready, // for pickup
+    Cancelled
+}
+
+#[derive(Debug, Serialize)]
+pub struct Reservation {
+    pub id: String,
+    pub status: ReservationStatus,
+    pub member: Member,
+    pub book: Book,
+    pub fulfilled_by_loan: Option<Loan>,
+    pub created_at: OffsetDateTime,
+    pub ready_at: Option<OffsetDateTime>,
+    pub expires_at: Option<OffsetDateTime>
 }
