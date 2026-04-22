@@ -50,12 +50,12 @@ impl AuthCookie {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, sqlx::Type, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, sqlx::Type, Deserialize, Serialize)]
 #[sqlx(type_name = "member_role")]
 pub enum MemberRole {
     Patron,
     Librarian,
-    Administrator
+    Administrator // must be in this order for PartialOrd to be effective
 }
 
 #[derive(Debug, Serialize, sqlx::FromRow)]
@@ -66,4 +66,15 @@ pub struct Member {
     pub role: MemberRole,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::domain::auth::MemberRole;
+
+    #[test]
+    fn member_role_order() {
+        assert!(MemberRole::Administrator > MemberRole::Librarian);
+        assert!(MemberRole::Librarian > MemberRole::Patron);
+    }
 }

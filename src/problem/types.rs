@@ -11,6 +11,7 @@ use strum::{Display, IntoStaticStr};
 pub enum ProblemType {
     AuthRequired,
     AuthLoginIncorrect,
+    AuthNoPermission,
     JsonDeserializationError,
     InternalServerError
 }
@@ -29,6 +30,7 @@ impl ProblemType {
         match self {
             Self::AuthRequired => "This resource requires authentication, and you are not authenticated",
             Self::AuthLoginIncorrect => "User ID or password was incorrect",
+            Self::AuthNoPermission => "You are not authorized to perform this action",
             Self::JsonDeserializationError => "JSON deserialization error",
             Self::InternalServerError => "Internal server error",
         }

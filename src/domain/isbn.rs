@@ -1,5 +1,8 @@
 //! Data structures for handling ISBN13 identifiers
 
+use sqlx::TypeInfo;
+use std::error::Error;
+use std::fmt::Display;
 use std::sync::LazyLock;
 use regex::Regex;
 use serde::Serialize;
@@ -126,6 +129,32 @@ fn isbn10_check(value: &str) -> bool {
     sum += check;
 
     sum.is_multiple_of(11)
+}
+
+impl Display for Isbn13 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl<'a> sqlx::Decode<'a, sqlx::Postgres> for Isbn13 {
+    fn decode(
+        value: <sqlx::Postgres as sqlx::Database>::ValueRef<'a>
+    ) -> Result<Isbn13, Box<dyn Error + 'static + Send + Sync>> {
+        let str_val = <&str as sqlx::Decode<sqlx::Postgres>>::decode(value)?;
+
+        Ok(Isbn13::new(str_val)?)
+    }
+}
+
+impl sqlx::Type<sqlx::Postgres> for Isbn13 {
+    fn type_info() -> sqlx::postgres::PgTypeInfo {
+        sqlx::postgres::PgTypeInfo::with_name("isbn13")
+    }
+
+    fn compatible(ty: &sqlx::postgres::PgTypeInfo) -> bool {
+        ty.name() == "isbn13"
+    }
 }
 
 #[cfg(test)]

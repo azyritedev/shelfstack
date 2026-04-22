@@ -1,10 +1,15 @@
-use axum::extract::Path;
-use axum::response::IntoResponse;
+use crate::domain::library::LoanStatus;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use axum::Router;
 use axum::routing::get;
 use serde::{Deserialize, Deserializer};
+use crate::domain::auth::MemberRole;
 use crate::extractors::guards::MemberGuard;
-use crate::state::StatefulRouter;
+use crate::problem::Problem;
+use crate::problem::types::ProblemType;
+use crate::state::{StatefulRouter, WrappedState};
 
 /// MemberId is not checked for validity
 #[derive(Debug)]
@@ -28,12 +33,24 @@ impl<'de> Deserialize<'de> for MemberIdOrMe {
     }
 }
 
-async fn loans(Path(member_id): Path<MemberIdOrMe>, MemberGuard(member): MemberGuard) -> impl IntoResponse {
+/// Get a member's loans
+async fn loans(State(state): WrappedState, Path(target_id): Path<MemberIdOrMe>, MemberGuard(member): MemberGuard) -> Response {
     use MemberIdOrMe::*;
 
-    match member_id {
-        Me => {}
-        MemberId(member_id) => {}
+    match target_id {
+        Me => {
+            todo!()
+        }
+        MemberId(target_id) => {
+            if member.role < MemberRole::Librarian {
+                return Problem::new(StatusCode::FORBIDDEN)
+                    .with_title("This action is restricted to Librarians or higher")
+                    .with_type(&state.config.base_url, ProblemType::AuthNoPermission)
+                    .into_response()
+            }
+
+            todo!()
+        }
     }
 }
 
