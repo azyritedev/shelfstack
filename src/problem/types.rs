@@ -13,6 +13,7 @@ pub enum ProblemType {
     AuthLoginIncorrect,
     AuthNoPermission,
     JsonDeserializationError,
+    InvalidParameter,
     InternalServerError
 }
 
@@ -32,6 +33,7 @@ impl ProblemType {
             Self::AuthLoginIncorrect => "User ID or password was incorrect",
             Self::AuthNoPermission => "You are not authorized to perform this action",
             Self::JsonDeserializationError => "JSON deserialization error",
+            Self::InvalidParameter => "Invalid parameter",
             Self::InternalServerError => "Internal server error",
         }
     }
