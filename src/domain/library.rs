@@ -33,7 +33,7 @@ pub struct Book {
 }
 
 impl Book {
-    pub async fn insert(&self, db: &PgPool) -> Result<(), sqlx::Error> {
+    pub async fn insert(self, db: &PgPool) -> Result<(), sqlx::Error> {
         // TODO: Insert Vecs
         let mut tx = db.begin().await?;
         let result = sqlx::query(
