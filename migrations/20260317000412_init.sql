@@ -44,7 +44,7 @@ CREATE TABLE members
 
 CREATE TABLE member_auth
 (
-    member_id     TEXT PRIMARY KEY REFERENCES members (id),
+    member_id     TEXT PRIMARY KEY REFERENCES members (id) ON DELETE CASCADE ON UPDATE CASCADE,
     password_hash TEXT                      NOT NULL,
     updated_at    TIMESTAMPTZ DEFAULT NOW() NOT NULL
 );
@@ -56,8 +56,8 @@ CREATE TABLE member_suspensions
     suspension_start  TIMESTAMPTZ               NOT NULL,
     suspension_end    TIMESTAMPTZ               NOT NULL,
 
-    affected_member   TEXT                      NOT NULL REFERENCES members (id),
-    created_by_member TEXT                      NOT NULL REFERENCES members (id),
+    affected_member   TEXT                      NOT NULL REFERENCES members (id) ON UPDATE CASCADE,
+    created_by_member TEXT                      NOT NULL REFERENCES members (id) ON UPDATE CASCADE,
 
     created_at        TIMESTAMPTZ DEFAULT NOW() NOT NULL,
     updated_at        TIMESTAMPTZ DEFAULT NOW() NOT NULL
@@ -83,7 +83,7 @@ CREATE TABLE uploads
     id          TEXT PRIMARY KEY,
     hash        bytea                     NOT NULL,
     bytes       INTEGER                   NOT NULL,
-    uploaded_by TEXT                      NOT NULL REFERENCES members (id),
+    uploaded_by TEXT                      NOT NULL REFERENCES members (id) ON UPDATE CASCADE,
     created_at  TIMESTAMPTZ DEFAULT NOW() NOT NULL
 );
 
@@ -132,7 +132,7 @@ CREATE TYPE loan_status AS ENUM ('Borrowed', 'Returned');
 CREATE TABLE loans
 (
     id          TEXT PRIMARY KEY,
-    member_id   TEXT                           NOT NULL REFERENCES members (id),
+    member_id   TEXT                           NOT NULL REFERENCES members (id) ON UPDATE CASCADE,
     book_copy INTEGER NOT NULL REFERENCES book_copies (id),
     created_at  TIMESTAMPTZ DEFAULT NOW()      NOT NULL,
     due_at      TIMESTAMPTZ                    NOT NULL,
@@ -146,7 +146,7 @@ CREATE TABLE reservations
 (
     id         TEXT PRIMARY KEY,
     status     reservation_status DEFAULT 'Pending' NOT NULL,
-    member_id  TEXT                                 NOT NULL REFERENCES members (id),
+    member_id  TEXT                                 NOT NULL REFERENCES members (id) ON UPDATE CASCADE,
     book_isbn         ISBN13                    NOT NULL REFERENCES books (isbn), -- doesn't matter which copy
     fulfilled_by_loan TEXT REFERENCES loans (id), -- filled in after loan taken
     created_at        TIMESTAMPTZ DEFAULT NOW() NOT NULL,

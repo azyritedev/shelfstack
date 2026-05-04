@@ -1,13 +1,15 @@
 #[macro_use]
 extern crate tracing;
 
-use axum::http::StatusCode;
+use axum::http::{header, HeaderValue, Method, StatusCode};
 use axum::Router;
 use shelfstack::config::Config;
 use shelfstack::problem::Problem;
 use shelfstack::state::{InnerState, StatefulRouter};
 use shelfstack::{db, routes};
 use std::process::exit;
+use tower_http::cors;
+use tower_http::cors::CorsLayer;
 
 async fn not_found_handler() -> Problem {
     Problem::new(StatusCode::NOT_FOUND).with_title("Not Found")
@@ -45,6 +47,13 @@ async fn main() {
         exit(1);
     };
 
+    let cors = CorsLayer::new()
+        .allow_origin("http://localhost:3000".parse::<HeaderValue>().unwrap())
+        .allow_methods([Method::GET, Method::POST, Method::PUT, Method::PATCH, Method::DELETE, Method::OPTIONS])
+        .allow_headers([header::CONTENT_TYPE])
+        .allow_credentials(true)
+        ;
+
     let port = config.port; // get clone before placing into InnerState
     let state = InnerState { config, db: pool };
 
@@ -56,6 +65,7 @@ async fn main() {
     let app = Router::new()
         .nest("/api", api_routes)
         .fallback(not_found_handler)
+        .layer(cors)
         .with_state(state.into());
 
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{}", port))
