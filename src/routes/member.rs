@@ -1,4 +1,4 @@
-use crate::domain::library::{Loan, LoanStatus};
+use crate::domain::library::Loan;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -43,7 +43,7 @@ async fn loans(State(state): WrappedState, Path(target_id): Path<MemberIdOrMe>, 
         Me => {
             let loans = Loan::by_member_id(&state.db, &member.id).await.map_err(|err| {
                 error!(%err, "failed to fetch loans");
-                return Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
+                Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
                     .with_title("Failed to fetch loans. Try again later.")
                     .with_type(&state.config.base_url, ProblemType::InternalServerError)
                     .into_response()
@@ -52,7 +52,7 @@ async fn loans(State(state): WrappedState, Path(target_id): Path<MemberIdOrMe>, 
             Ok(Json(loans).into_response())
         }
         MemberId(target_id) => {
-            if target_id.len() == 0 {
+            if target_id.is_empty() {
                 return Err(
                     Problem::new(StatusCode::BAD_REQUEST)
                         .with_title("Invalid id specified")
@@ -71,7 +71,7 @@ async fn loans(State(state): WrappedState, Path(target_id): Path<MemberIdOrMe>, 
 
             let loans = Loan::by_member_id(&state.db, &target_id).await.map_err(|err| {
                 error!(%err, "failed to fetch loans (librarian side)");
-                return Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
+                Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
                     .with_title("Failed to fetch loans. Try again later.")
                     .with_type(&state.config.base_url, ProblemType::InternalServerError)
                     .into_response()

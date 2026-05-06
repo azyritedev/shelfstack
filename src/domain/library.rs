@@ -36,7 +36,7 @@ impl Book {
     pub async fn insert(self, db: &PgPool) -> Result<(), sqlx::Error> {
         // TODO: Insert Vecs
         let mut tx = db.begin().await?;
-        let result = sqlx::query(
+        let _result = sqlx::query(
             r#"
                 INSERT INTO books (isbn, title)
                 VALUES ($1::isbn13, $2)
