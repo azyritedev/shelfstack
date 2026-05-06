@@ -53,7 +53,7 @@ impl Book {
             b.push_bind(author.author.id)
                 .push_bind(author.author.first_name)
                 .push_bind(author.author.last_name);
-        });
+        }).push("ON CONFLICT DO NOTHING");
 
         Ok(())
     }

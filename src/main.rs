@@ -8,7 +8,6 @@ use shelfstack::problem::Problem;
 use shelfstack::state::{InnerState, StatefulRouter};
 use shelfstack::{db, routes};
 use std::process::exit;
-use tower_http::cors;
 use tower_http::cors::CorsLayer;
 
 async fn not_found_handler() -> Problem {
@@ -51,8 +50,7 @@ async fn main() {
         .allow_origin("http://localhost:3000".parse::<HeaderValue>().unwrap())
         .allow_methods([Method::GET, Method::POST, Method::PUT, Method::PATCH, Method::DELETE, Method::OPTIONS])
         .allow_headers([header::CONTENT_TYPE])
-        .allow_credentials(true)
-        ;
+        .allow_credentials(true);
 
     let port = config.port; // get clone before placing into InnerState
     let state = InnerState { config, db: pool };
