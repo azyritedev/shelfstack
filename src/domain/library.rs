@@ -11,14 +11,14 @@ pub struct Collection {
     pub name: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Author {
     pub id: String,
     pub first_name: String,
     pub last_name: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct BookAuthor {
     pub author: Author,
     pub priority: BookAuthorPriority,
@@ -29,7 +29,7 @@ pub struct Book {
     pub isbn: Isbn13,
     pub title: String,
     pub authors: Vec<BookAuthor>,
-    pub collection: Vec<Collection>,
+    pub collections: Vec<Collection>,
 }
 
 impl Book {
@@ -40,20 +40,30 @@ impl Book {
             r#"
                 INSERT INTO books (isbn, title)
                 VALUES ($1::isbn13, $2)
-            "#
+            "#,
         )
-            .bind(self.isbn.to_string())
-            .bind(&self.title)
-            .execute(&mut *tx).await?;
+        .bind(self.isbn.to_string())
+        .bind(&self.title)
+        .execute(&mut *tx)
+        .await?;
 
-        let mut qb_authors: QueryBuilder<Postgres> = QueryBuilder::new(
-            r#"INSERT INTO authors (id, first_name, last_name)"#
-        );
-        qb_authors.push_values(self.authors, |mut b, author|  {
-            b.push_bind(author.author.id)
-                .push_bind(author.author.first_name)
-                .push_bind(author.author.last_name);
-        }).push("ON CONFLICT DO NOTHING");
+        let mut qb_authors: QueryBuilder<Postgres> =
+            QueryBuilder::new(r#"INSERT INTO authors (id, first_name, last_name)"#);
+        qb_authors
+            .push_values(self.authors, |mut b, author| {
+                b.push_bind(author.author.id)
+                    .push_bind(author.author.first_name)
+                    .push_bind(author.author.last_name);
+            })
+            .push("ON CONFLICT DO NOTHING");
+
+        let mut qb_collections: QueryBuilder<Postgres> =
+            QueryBuilder::new(r#"INSERT INTO collections (id, name)"#);
+        qb_collections
+            .push_values(self.collections, |mut b, coll| {
+                b.push_bind(coll.id).push_bind(coll.name);
+            })
+            .push("ON CONFLICT DO NOTHING");
 
         Ok(())
     }
@@ -133,7 +143,9 @@ impl Loan {
                     WHERE book_authors.book_isbn = $1::isbn13
                 "#,
                 isbn as _
-            ).fetch_all(&mut *tx).await?;
+            )
+            .fetch_all(&mut *tx)
+            .await?;
             let collections = sqlx::query!(
                 r#"
                     SELECT collections.id, collections.name FROM collections
@@ -141,7 +153,9 @@ impl Loan {
                     WHERE collection_books.book_isbn = $1::isbn13
                 "#,
                 isbn as _
-            ).fetch_all(&mut *tx).await?;
+            )
+            .fetch_all(&mut *tx)
+            .await?;
 
             let loan = Loan {
                 id: d.loan_id,
@@ -160,22 +174,24 @@ impl Loan {
                     book: Book {
                         isbn: d.isbn,
                         title: d.title,
-                        authors: authors.iter().map(|a| {
-                            BookAuthor {
+                        authors: authors
+                            .iter()
+                            .map(|a| BookAuthor {
                                 author: Author {
                                     id: a.id.clone(),
                                     first_name: a.first_name.clone(),
                                     last_name: a.last_name.clone(),
                                 },
                                 priority: a.priority,
-                            }
-                        }).collect(),
-                        collection: collections.iter().map(|c| {
-                            Collection {
+                            })
+                            .collect(),
+                        collections: collections
+                            .iter()
+                            .map(|c| Collection {
                                 id: c.id.clone(),
-                                name: c.name.clone()
-                            }
-                        }).collect(),
+                                name: c.name.clone(),
+                            })
+                            .collect(),
                     },
                 },
                 created_at: d.created_at,
@@ -192,7 +208,7 @@ impl Loan {
 pub enum ReservationStatus {
     Pending,
     Ready, // for pickup
-    Cancelled
+    Cancelled,
 }
 
 #[derive(Debug, Serialize)]
@@ -204,5 +220,5 @@ pub struct Reservation {
     pub fulfilled_by_loan: Option<Loan>,
     pub created_at: OffsetDateTime,
     pub ready_at: Option<OffsetDateTime>,
-    pub expires_at: Option<OffsetDateTime>
+    pub expires_at: Option<OffsetDateTime>,
 }
