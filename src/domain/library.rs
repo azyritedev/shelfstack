@@ -50,20 +50,44 @@ impl Book {
         let mut qb_authors: QueryBuilder<Postgres> =
             QueryBuilder::new(r#"INSERT INTO authors (id, first_name, last_name)"#);
         qb_authors
-            .push_values(self.authors, |mut b, author| {
-                b.push_bind(author.author.id)
-                    .push_bind(author.author.first_name)
-                    .push_bind(author.author.last_name);
+            .push_values(&self.authors, |mut b, author| {
+                b.push_bind(&author.author.id)
+                    .push_bind(&author.author.first_name)
+                    .push_bind(&author.author.last_name);
             })
             .push("ON CONFLICT DO NOTHING");
+
+        qb_authors.build().execute(&mut *tx).await?;
+
+        let mut qb_book_authors: QueryBuilder<Postgres> = QueryBuilder::new(
+            r#"INSERT INTO book_authors (book_isbn, author_id, priority)"#
+        );
+        qb_book_authors.push_values(self.authors, |mut b, author| {
+            b.push_bind(self.isbn.to_string())
+                .push_bind(author.author.id)
+                .push_bind(author.priority);
+            ;
+        }).push("ON CONFLICT DO NOTHING");
+
+        qb_book_authors.build().execute(&mut *tx).await?;
 
         let mut qb_collections: QueryBuilder<Postgres> =
             QueryBuilder::new(r#"INSERT INTO collections (id, name)"#);
         qb_collections
-            .push_values(self.collections, |mut b, coll| {
-                b.push_bind(coll.id).push_bind(coll.name);
+            .push_values(&self.collections, |mut b, coll| {
+                b.push_bind(&coll.id).push_bind(&coll.name);
             })
             .push("ON CONFLICT DO NOTHING");
+
+        qb_collections.build().execute(&mut *tx).await?;
+
+        let mut qb_collection_books: QueryBuilder<Postgres> =
+            QueryBuilder::new(r#"INSERT INTO collection_books (collection_id, book_isbn)"#);
+        qb_collection_books.push_values(self.collections, |mut b, coll| {
+            b.push_bind(coll.id).push_bind(self.isbn.to_string());
+        }).push("ON CONFLICT DO NOTHING");;
+
+        tx.commit().await?;
 
         Ok(())
     }
