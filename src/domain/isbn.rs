@@ -88,6 +88,9 @@ fn isbn13_calc_check(value: &str) -> u64 {
         num /= 10 // advance to next digit
     }
 
+    // Subtract, from ten, the remainder obtained when the sum is divided by 10
+    // Then, if this is 10, (i.e. if sum was perfectly divisible by 10), then set it
+    // to zero. (this is what the last % 10 on the right does)
     (10 - sum % 10) % 10
 }
 
