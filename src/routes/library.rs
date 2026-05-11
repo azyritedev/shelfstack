@@ -4,7 +4,7 @@ use axum::extract::State;
 use axum::routing::post;
 use axum::Router;
 
-async fn books_create(State(state): WrappedState, MemberGuard(member): MemberGuard) {
+async fn books_create(State(_state): WrappedState, MemberGuard(_member): MemberGuard) {
 
 }
 
