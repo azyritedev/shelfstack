@@ -1,11 +1,14 @@
 use crate::extractors::guards::MemberGuard;
 use crate::state::{StatefulRouter, WrappedState};
 use axum::extract::State;
+use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::Router;
+use crate::domain::library::Book;
+use crate::extractors::json::Json;
 
-async fn books_create(State(_state): WrappedState, MemberGuard(_member): MemberGuard) {
-
+async fn books_create(State(_state): WrappedState, MemberGuard(_member): MemberGuard, Json(payload): Json<Book>) -> Response {
+    ().into_response()
 }
 
 pub fn router() -> StatefulRouter {

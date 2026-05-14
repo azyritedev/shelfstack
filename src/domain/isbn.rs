@@ -5,10 +5,11 @@ use std::error::Error;
 use std::fmt::Display;
 use std::sync::LazyLock;
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Representation of a 13-digit International Standard Book Number (ISBN-13)
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(try_from = "String")] // forces validation of ISBNs
 pub struct Isbn13(String);
 
 impl Isbn13 {
@@ -62,6 +63,14 @@ impl Isbn13 {
         }
 
         unreachable!("by regex")
+    }
+}
+
+impl TryFrom<String> for Isbn13 {
+    type Error = Isbn13Error;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Isbn13::new(&value)
     }
 }
 

@@ -1,30 +1,30 @@
 use crate::domain::auth::Member;
 use crate::domain::auth::MemberRole;
 use crate::domain::isbn::Isbn13;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Postgres, QueryBuilder};
 use time::OffsetDateTime;
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct Collection {
     pub id: String,
     pub name: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Author {
     pub id: String,
     pub first_name: String,
     pub last_name: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct BookAuthor {
     pub author: Author,
     pub priority: BookAuthorPriority,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct Book {
     pub isbn: Isbn13,
     pub title: String,
@@ -59,15 +59,15 @@ impl Book {
 
         qb_authors.build().execute(&mut *tx).await?;
 
-        let mut qb_book_authors: QueryBuilder<Postgres> = QueryBuilder::new(
-            r#"INSERT INTO book_authors (book_isbn, author_id, priority)"#
-        );
-        qb_book_authors.push_values(self.authors, |mut b, author| {
-            b.push_bind(self.isbn.to_string())
-                .push_bind(author.author.id)
-                .push_bind(author.priority);
-            ;
-        }).push("ON CONFLICT DO NOTHING");
+        let mut qb_book_authors: QueryBuilder<Postgres> =
+            QueryBuilder::new(r#"INSERT INTO book_authors (book_isbn, author_id, priority)"#);
+        qb_book_authors
+            .push_values(self.authors, |mut b, author| {
+                b.push_bind(self.isbn.to_string())
+                    .push_bind(author.author.id)
+                    .push_bind(author.priority);
+            })
+            .push("ON CONFLICT DO NOTHING");
 
         qb_book_authors.build().execute(&mut *tx).await?;
 
@@ -83,9 +83,11 @@ impl Book {
 
         let mut qb_collection_books: QueryBuilder<Postgres> =
             QueryBuilder::new(r#"INSERT INTO collection_books (collection_id, book_isbn)"#);
-        qb_collection_books.push_values(self.collections, |mut b, coll| {
-            b.push_bind(coll.id).push_bind(self.isbn.to_string());
-        }).push("ON CONFLICT DO NOTHING");;
+        qb_collection_books
+            .push_values(self.collections, |mut b, coll| {
+                b.push_bind(coll.id).push_bind(self.isbn.to_string());
+            })
+            .push("ON CONFLICT DO NOTHING");
 
         tx.commit().await?;
 
@@ -93,7 +95,7 @@ impl Book {
     }
 }
 
-#[derive(Debug, Serialize, Clone, Copy, sqlx::Type)]
+#[derive(Debug, Deserialize, Serialize, Clone, Copy, sqlx::Type)]
 #[sqlx(type_name = "book_author_priority")]
 pub enum BookAuthorPriority {
     Primary,
