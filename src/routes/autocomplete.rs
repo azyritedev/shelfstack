@@ -3,27 +3,33 @@
 use crate::domain::autocomplete::AuthorAutocompleteRequest;
 use crate::domain::library::Author;
 use crate::extractors::json::Json;
-use crate::problem::Problem;
 use crate::problem::types::ProblemType;
+use crate::problem::Problem;
 use crate::state::{StatefulRouter, WrappedState};
-use axum::Router;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::get;
+use axum::Router;
 
 pub async fn authors(
     State(state): WrappedState,
     Query(query_payload): Query<AuthorAutocompleteRequest>,
 ) -> Response {
+    let search = query_payload.search.unwrap_or_default();
+    if search.trim().is_empty() {
+        return Json::<Vec<()>>(vec![]).into_response() // skip query if empty
+    }
+
     let Ok(authors) = sqlx::query!(
         r#"
         SELECT * FROM authors
-        WHERE first_name LIKE '%' || $1 || '%'
-        OR last_name LIKE '%' || $2 || '%'
+        WHERE
+            -- exclude search on column if empty
+            ($1 != '' AND first_name ILIKE '%' || $1 || '%') OR
+            ($1 != '' AND last_name ILIKE '%' || $1 || '%')
     "#,
-        query_payload.first_name.unwrap_or_default(),
-        query_payload.last_name.unwrap_or_default()
+        search.trim()
     )
     .fetch_all(&state.db)
     .await

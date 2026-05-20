@@ -2,7 +2,7 @@ use crate::domain::auth::Member;
 use crate::domain::auth::MemberRole;
 use crate::domain::isbn::Isbn13;
 use serde::{Deserialize, Serialize};
-use sqlx::{PgPool, Postgres, QueryBuilder};
+use sqlx::PgPool;
 use time::OffsetDateTime;
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -17,82 +17,102 @@ pub struct Author {
     pub first_name: String,
     pub last_name: String,
 }
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct BookAuthor {
-    pub author: Author,
-    pub priority: BookAuthorPriority,
-}
-
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Book {
     pub isbn: Isbn13,
     pub title: String,
-    pub authors: Vec<BookAuthor>,
+    pub authors: Vec<Author>,
     pub collections: Vec<Collection>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub enum BookAuthorInsertRequest {
+    Create {
+        first_name: String,
+        last_name: String,
+    },
+    Connect {
+        id: String,
+    },
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub enum BookCollectionInsertRequest {
+    Create { name: String },
+    Connect { id: String },
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BookInsertRequest {
+    pub isbn: Isbn13,
+    pub title: String,
+    pub authors: Vec<BookAuthorInsertRequest>,
+    pub collections: Vec<BookCollectionInsertRequest>,
+}
+
 impl Book {
-    pub async fn insert(self, db: &PgPool) -> Result<(), sqlx::Error> {
-        // TODO: Insert Vecs
-        let mut tx = db.begin().await?;
-        let _result = sqlx::query(
-            r#"
-                INSERT INTO books (isbn, title)
-                VALUES ($1::isbn13, $2)
-            "#,
-        )
-        .bind(self.isbn.to_string())
-        .bind(&self.title)
-        .execute(&mut *tx)
-        .await?;
-
-        let mut qb_authors: QueryBuilder<Postgres> =
-            QueryBuilder::new(r#"INSERT INTO authors (id, first_name, last_name)"#);
-        qb_authors
-            .push_values(&self.authors, |mut b, author| {
-                b.push_bind(&author.author.id)
-                    .push_bind(&author.author.first_name)
-                    .push_bind(&author.author.last_name);
-            })
-            .push("ON CONFLICT DO NOTHING");
-
-        qb_authors.build().execute(&mut *tx).await?;
-
-        let mut qb_book_authors: QueryBuilder<Postgres> =
-            QueryBuilder::new(r#"INSERT INTO book_authors (book_isbn, author_id, priority)"#);
-        qb_book_authors
-            .push_values(self.authors, |mut b, author| {
-                b.push_bind(self.isbn.to_string())
-                    .push_bind(author.author.id)
-                    .push_bind(author.priority);
-            })
-            .push("ON CONFLICT DO NOTHING");
-
-        qb_book_authors.build().execute(&mut *tx).await?;
-
-        let mut qb_collections: QueryBuilder<Postgres> =
-            QueryBuilder::new(r#"INSERT INTO collections (id, name)"#);
-        qb_collections
-            .push_values(&self.collections, |mut b, coll| {
-                b.push_bind(&coll.id).push_bind(&coll.name);
-            })
-            .push("ON CONFLICT DO NOTHING");
-
-        qb_collections.build().execute(&mut *tx).await?;
-
-        let mut qb_collection_books: QueryBuilder<Postgres> =
-            QueryBuilder::new(r#"INSERT INTO collection_books (collection_id, book_isbn)"#);
-        qb_collection_books
-            .push_values(self.collections, |mut b, coll| {
-                b.push_bind(coll.id).push_bind(self.isbn.to_string());
-            })
-            .push("ON CONFLICT DO NOTHING");
-
-        tx.commit().await?;
-
-        Ok(())
-    }
+    // pub async fn insert(self, db: &PgPool) -> Result<(), sqlx::Error> {
+    //     // TODO: Insert Vecs
+    //     let mut tx = db.begin().await?;
+    //     let _result = sqlx::query(
+    //         r#"
+    //             INSERT INTO books (isbn, title)
+    //             VALUES ($1::isbn13, $2)
+    //         "#,
+    //     )
+    //     .bind(self.isbn.to_string())
+    //     .bind(&self.title)
+    //     .execute(&mut *tx)
+    //     .await?;
+    //
+    //     let mut qb_authors: QueryBuilder<Postgres> =
+    //         QueryBuilder::new(r#"INSERT INTO authors (id, first_name, last_name)"#);
+    //     qb_authors
+    //         .push_values(&self.authors, |mut b, author| {
+    //             b.push_bind(&author.author.id)
+    //                 .push_bind(&author.author.first_name)
+    //                 .push_bind(&author.author.last_name);
+    //         })
+    //         .push("ON CONFLICT DO NOTHING");
+    //
+    //     qb_authors.build().execute(&mut *tx).await?;
+    //
+    //     let mut qb_book_authors: QueryBuilder<Postgres> =
+    //         QueryBuilder::new(r#"INSERT INTO book_authors (book_isbn, author_id, priority)"#);
+    //     qb_book_authors
+    //         .push_values(self.authors, |mut b, author| {
+    //             b.push_bind(self.isbn.to_string())
+    //                 .push_bind(author.author.id)
+    //                 .push_bind(author.priority);
+    //         })
+    //         .push("ON CONFLICT DO NOTHING");
+    //
+    //     qb_book_authors.build().execute(&mut *tx).await?;
+    //
+    //     let mut qb_collections: QueryBuilder<Postgres> =
+    //         QueryBuilder::new(r#"INSERT INTO collections (id, name)"#);
+    //     qb_collections
+    //         .push_values(&self.collections, |mut b, coll| {
+    //             b.push_bind(&coll.id).push_bind(&coll.name);
+    //         })
+    //         .push("ON CONFLICT DO NOTHING");
+    //
+    //     qb_collections.build().execute(&mut *tx).await?;
+    //
+    //     let mut qb_collection_books: QueryBuilder<Postgres> =
+    //         QueryBuilder::new(r#"INSERT INTO collection_books (collection_id, book_isbn)"#);
+    //     qb_collection_books
+    //         .push_values(self.collections, |mut b, coll| {
+    //             b.push_bind(coll.id).push_bind(self.isbn.to_string());
+    //         })
+    //         .push("ON CONFLICT DO NOTHING");
+    //
+    //     tx.commit().await?;
+    //
+    //     Ok(())
+    // }
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone, Copy, sqlx::Type)]
@@ -162,8 +182,7 @@ impl Loan {
             // note: cannot be try_join!'ed due to mutable borrow of tx
             let authors = sqlx::query!(
                 r#"
-                    SELECT authors.id, authors.first_name, authors.last_name,
-                        book_authors.priority AS "priority: BookAuthorPriority"
+                    SELECT authors.id, authors.first_name, authors.last_name
                     FROM authors
                     JOIN book_authors ON book_authors.author_id = authors.id
                     WHERE book_authors.book_isbn = $1::isbn13
@@ -202,13 +221,10 @@ impl Loan {
                         title: d.title,
                         authors: authors
                             .iter()
-                            .map(|a| BookAuthor {
-                                author: Author {
-                                    id: a.id.clone(),
-                                    first_name: a.first_name.clone(),
-                                    last_name: a.last_name.clone(),
-                                },
-                                priority: a.priority,
+                            .map(|a| Author {
+                                id: a.id.clone(),
+                                first_name: a.first_name.clone(),
+                                last_name: a.last_name.clone(),
                             })
                             .collect(),
                         collections: collections

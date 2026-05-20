@@ -60,7 +60,8 @@ async fn main() {
         .nest("/docs", routes::docs::router())
         .nest("/auth", routes::auth::router())
         .nest("/members", routes::member::router())
-        .nest("/library", routes::library::router());
+        .nest("/library", routes::library::router())
+        .nest("/autocomplete", routes::autocomplete::router());
     let app = Router::new()
         .nest("/api", api_routes)
         .fallback(not_found_handler)

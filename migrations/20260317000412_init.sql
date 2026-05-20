@@ -116,13 +116,10 @@ CREATE TABLE collection_books
     PRIMARY KEY (collection_id, book_isbn)
 );
 
-CREATE TYPE book_author_priority AS ENUM ('Primary', 'Secondary', 'Editor');
-
 CREATE TABLE book_authors
 (
     book_isbn ISBN13 NOT NULL REFERENCES books (isbn),
     author_id TEXT                                   NOT NULL REFERENCES authors (id),
-    priority  book_author_priority DEFAULT 'Primary' NOT NULL,
 
     PRIMARY KEY (book_isbn, author_id)
 );
