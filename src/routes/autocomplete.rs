@@ -1,6 +1,6 @@
 //! Autocomplete endpoints - search endpoints designed to help data entry
 
-use crate::domain::autocomplete::AuthorAutocompleteRequest;
+use crate::domain::autocomplete::{AuthorAutocompleteRequest, AuthorAutocompleteResponse};
 use crate::domain::library::Author;
 use crate::extractors::json::Json;
 use crate::problem::types::ProblemType;
@@ -39,12 +39,11 @@ pub async fn authors(
             .into_response();
     };
 
-    let mapped_authors: Vec<Author> = authors
+    let mapped_authors: Vec<_> = authors
         .into_iter()
-        .map(|r| Author {
+        .map(|r| AuthorAutocompleteResponse {
             id: r.id,
-            first_name: r.first_name,
-            last_name: r.last_name,
+            label: format!("{} {}", r.first_name, r.last_name)
         })
         .collect();
 
