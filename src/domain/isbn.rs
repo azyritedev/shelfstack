@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 
 /// Representation of a 13-digit International Standard Book Number (ISBN-13)
 #[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(try_from = "String")] // forces validation of ISBNs
+// forces validation of ISBNs (see TryFrom impl)
+#[serde(try_from = "String")]
 pub struct Isbn13(String);
 
 impl Isbn13 {
@@ -86,7 +87,6 @@ pub enum Isbn13Error {
 ///
 /// If the 13th check digit does exist, it is ignored and a new one is calculated.
 fn isbn13_calc_check(value: &str) -> u64 {
-    dbg!("isbn13_calc_check", value, &value[..12]);
     let mut num: u64 = value[..12].parse().unwrap();
     let mut sum: u64 = 0;
 

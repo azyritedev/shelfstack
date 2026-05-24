@@ -26,7 +26,7 @@ pub struct Book {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(untagged)]
+#[serde(tag = "action")]
 pub enum BookAuthorInsertRequest {
     Create {
         first_name: String,
@@ -38,7 +38,7 @@ pub enum BookAuthorInsertRequest {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(untagged)]
+#[serde(tag = "action")]
 pub enum BookCollectionInsertRequest {
     Create { name: String },
     Connect { id: String },

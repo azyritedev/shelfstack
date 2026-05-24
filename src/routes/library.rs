@@ -1,17 +1,227 @@
+use crate::domain::auth::MemberRole;
+use crate::domain::library::{
+    BookAuthorInsertRequest, BookCollectionInsertRequest, BookInsertRequest,
+};
 use crate::extractors::guards::MemberGuard;
+use crate::extractors::json::Json;
+use crate::problem::types::ProblemType;
+use crate::problem::Problem;
 use crate::state::{StatefulRouter, WrappedState};
 use axum::extract::State;
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::Router;
-use crate::domain::library::{Book, BookInsertRequest};
-use crate::extractors::json::Json;
+use cuid::cuid2;
+use sqlx::{Postgres, QueryBuilder};
 
-async fn books_create(State(_state): WrappedState, MemberGuard(_member): MemberGuard, Json(payload): Json<BookInsertRequest>) -> Response {
-    ().into_response()
+#[instrument(skip_all)]
+async fn books_create(
+    State(state): WrappedState,
+    MemberGuard(member): MemberGuard,
+    Json(payload): Json<BookInsertRequest>,
+) -> Response {
+    if member.role < MemberRole::Librarian {
+        return Problem::new(StatusCode::FORBIDDEN)
+            .with_title("This action is restricted to Librarians or higher")
+            .with_detail("Only Librarians or higher can add books to the catalogue")
+            .with_type(&state.config.base_url, ProblemType::AuthNoPermission)
+            .into_response();
+    }
+
+    let Ok(mut tx) = state.db.begin().await else {
+        return Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
+            .with_type(&state.config.base_url, ProblemType::InternalServerError)
+            .into_response();
+    };
+
+    if let Err(err) = sqlx::query(
+        r#"
+        INSERT INTO books (isbn, title)
+        VALUES ($1::isbn13, $2)
+    "#,
+    )
+    .bind(payload.isbn.to_string())
+    .bind(payload.title)
+    .execute(&mut *tx)
+    .await
+    {
+        // error handling (rollback automatic unless commit called)
+        return match err {
+            sqlx::Error::Database(db_err)
+                if db_err.kind() == sqlx::error::ErrorKind::UniqueViolation =>
+            {
+                Problem::new(StatusCode::CONFLICT)
+                    .with_title("Identical ISBN detected")
+                    .with_detail(
+                        "A book with that ISBN already exists in the database. \
+                        To add a new copy of the book to the catalogue, use the Book Copy form.",
+                    )
+                    .with_type(&state.config.base_url, ProblemType::DuplicateError)
+                    .into_response()
+            }
+            _ => {
+                error!(%err, "failed to insert book row, rolling back");
+                Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
+                    .with_type(&state.config.base_url, ProblemType::InternalServerError)
+                    .into_response()
+            }
+        };
+    };
+
+    let mut qb_authors: QueryBuilder<Postgres> =
+        QueryBuilder::new(r#"INSERT INTO authors (id, first_name, last_name) VALUES"#);
+    let mut qb_authors_execute = false; // flag if new authors created
+
+    // nested SELECT is to work around not being able to cast individual values, instead we cast the
+    // whole row to the required types once at the end...
+    let mut qb_book_authors: QueryBuilder<Postgres> = QueryBuilder::new(
+        r#"INSERT INTO book_authors SELECT (data::book_authors).* FROM ( VALUES"#,
+    );
+    let mut qb_book_authors_execute = false; // always executes but needed for comma placement
+
+    for author in payload.authors {
+        use BookAuthorInsertRequest::*;
+        match author {
+            Create {
+                first_name,
+                last_name,
+            } => {
+                let id = cuid2();
+
+                // if not the first tuple, make sure to separate with comma
+                if qb_authors_execute {
+                    qb_authors.push(", ");
+                }
+                qb_authors.push("(");
+                let mut tuple = qb_authors.separated(", ");
+                tuple.push_bind(id.clone());
+                tuple.push_bind(first_name);
+                tuple.push_bind(last_name);
+                tuple.push_unseparated(")");
+
+                qb_authors_execute = true; // set flag last to avoid clobbering previous if statement
+
+                // Run connect
+                if qb_book_authors_execute {
+                    qb_book_authors.push(", ");
+                }
+                qb_book_authors.push("(");
+                let mut tuple = qb_book_authors.separated(", ");
+                tuple.push_bind(payload.isbn.to_string());
+                tuple.push_bind(id);
+                tuple.push_unseparated(")");
+
+                qb_book_authors_execute = true;
+            }
+            Connect { id } => {
+                if qb_book_authors_execute {
+                    qb_book_authors.push(", ");
+                }
+                qb_book_authors.push("(");
+                let mut tuple = qb_book_authors.separated(", ");
+                tuple.push_bind(payload.isbn.to_string());
+                tuple.push_bind(id);
+                tuple.push_unseparated(")");
+
+                qb_book_authors_execute = true;
+            }
+        }
+    }
+
+    if qb_authors_execute {
+        if let Err(err) = qb_authors.build().execute(&mut *tx).await {
+            error!(%err, "failed to insert some authors, rolling back");
+            return Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
+                .with_type(&state.config.base_url, ProblemType::InternalServerError)
+                .into_response();
+        }
+    }
+    // ...here
+    // see https://stackoverflow.com/a/47536152
+    qb_book_authors.push(") AS data");
+    if let Err(err) = qb_book_authors.build().execute(&mut *tx).await {
+        error!(%err, "failed to insert some book_authors, rolling back");
+        return Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
+            .with_type(&state.config.base_url, ProblemType::InternalServerError)
+            .into_response();
+    }
+
+    let mut qb_collections: QueryBuilder<Postgres> =
+        QueryBuilder::new(r#"INSERT INTO collections (id, name) VALUES"#);
+    let mut qb_collections_execute = false;
+    let mut qb_collection_books: QueryBuilder<Postgres> = QueryBuilder::new(
+        r#"INSERT INTO collection_books SELECT (data::collection_books).* FROM ( VALUES"#,
+    );
+    let mut qb_collections_books_execute = false;
+
+    for coll in payload.collections {
+        use BookCollectionInsertRequest::*;
+        match coll {
+            Create { name } => {
+                let id = cuid2();
+
+                if qb_collections_execute {
+                    qb_collections.push(", ");
+                }
+                qb_collections.push("(");
+                let mut tuple = qb_collections.separated(", ");
+                tuple.push_bind(id.clone());
+                tuple.push_bind(name);
+                tuple.push_unseparated(")");
+
+                qb_collections_execute = true;
+
+                // Run connect
+                if qb_collections_books_execute {
+                    qb_collection_books.push(", ");
+                }
+                qb_collection_books.push("(");
+                let mut tuple = qb_collection_books.separated(", ");
+                tuple.push_bind(id);
+                tuple.push_bind(payload.isbn.to_string());
+                tuple.push_unseparated(")");
+
+                qb_collections_books_execute = true;
+            }
+            Connect { id } => {
+                if qb_collections_books_execute {
+                    qb_collection_books.push(", ");
+                }
+                qb_collection_books.push("(");
+                let mut tuple = qb_collection_books.separated(", ");
+                tuple.push_bind(id);
+                tuple.push_bind(payload.isbn.to_string());
+                tuple.push_unseparated(")");
+
+                qb_collections_books_execute = true;
+            }
+        }
+    }
+    qb_collection_books.push(") AS data");
+
+    if qb_collections_execute {
+        if let Err(err) = qb_collections.build().execute(&mut *tx).await {
+            error!(%err, "failed to insert some collections, rolling back");
+            return Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
+                .with_type(&state.config.base_url, ProblemType::InternalServerError)
+                .into_response();
+        }
+    }
+    if let Err(err) = qb_collection_books.build().execute(&mut *tx).await {
+        error!(%err, "failed to insert joining rows on collection_books, rolling back");
+        return Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
+            .with_type(&state.config.base_url, ProblemType::InternalServerError)
+            .into_response();
+    }
+
+    tx.commit()
+        .await
+        .unwrap_or_else(|err| error!(%err, "Failed to commit tx"));
+
+    (StatusCode::NO_CONTENT, ()).into_response()
 }
 
 pub fn router() -> StatefulRouter {
-    Router::new()
-        .route("/books", post(books_create))
+    Router::new().route("/books", post(books_create))
 }

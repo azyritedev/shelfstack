@@ -64,13 +64,6 @@ CREATE TABLE member_suspensions
 );
 SELECT manage_updated_at('member_suspensions');
 
-CREATE TABLE publishers
-(
-    id           TEXT PRIMARY KEY,
-    name         TEXT UNIQUE NOT NULL,
-    country_code CHAR(3)     NOT NULL -- ISO 3166-1 alpha-3 code
-);
-
 CREATE TABLE authors
 (
     id         TEXT PRIMARY KEY,
@@ -97,9 +90,7 @@ CREATE TABLE books
 (
     isbn ISBN13 PRIMARY KEY,
     title         TEXT   NOT NULL,
-    cover_id      TEXT   REFERENCES uploads (id) ON DELETE SET NULL,
-    author_id     TEXT   NOT NULL REFERENCES authors (id),
-    publisher_id  TEXT   NOT NULL REFERENCES publishers (id)
+    cover_id      TEXT   REFERENCES uploads (id) ON DELETE SET NULL
 );
 
 CREATE TABLE book_copies

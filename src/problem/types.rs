@@ -12,6 +12,7 @@ pub enum ProblemType {
     AuthRequired,
     AuthLoginIncorrect,
     AuthNoPermission,
+    DuplicateError,
     JsonDeserializationError,
     InvalidParameter,
     InternalServerError
@@ -32,6 +33,7 @@ impl ProblemType {
             Self::AuthRequired => "This resource requires authentication, and you are not authenticated",
             Self::AuthLoginIncorrect => "User ID or password was incorrect",
             Self::AuthNoPermission => "You are not authorized to perform this action",
+            Self::DuplicateError => "That record already exists",
             Self::JsonDeserializationError => "JSON deserialization error",
             Self::InvalidParameter => "Invalid parameter",
             Self::InternalServerError => "Internal server error",
