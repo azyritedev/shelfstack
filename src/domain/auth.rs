@@ -58,7 +58,7 @@ pub enum MemberRole {
     Administrator // must be in this order for PartialOrd to be effective
 }
 
-#[derive(Debug, Serialize, sqlx::FromRow)]
+#[derive(Debug, Serialize, Deserialize, sqlx::FromRow)]
 pub struct Member {
     pub id: String,
     pub first_name: String,

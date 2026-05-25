@@ -10,7 +10,7 @@ use crate::state::{StatefulRouter, WrappedState};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::Router;
 use cuid::cuid2;
 use sqlx::{Postgres, QueryBuilder};
@@ -215,6 +215,24 @@ async fn books_create(
             .into_response();
     }
 
+    // Now create the first copy of this book
+    // note: ID is automatically generated integer
+    if let Err(err) = sqlx::query(
+        r#"
+        INSERT INTO book_copies (isbn)
+        VALUES ($1::isbn13)
+    "#,
+    )
+    .bind(payload.isbn.to_string())
+    .execute(&mut *tx)
+    .await
+    {
+        error!(%err, "Failed to insert initial book_copies, rolling back");
+        return Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
+            .with_type(&state.config.base_url, ProblemType::InternalServerError)
+            .into_response();
+    };
+
     tx.commit()
         .await
         .unwrap_or_else(|err| error!(%err, "Failed to commit tx"));
@@ -222,6 +240,48 @@ async fn books_create(
     (StatusCode::NO_CONTENT, ()).into_response()
 }
 
+async fn books(State(state): WrappedState) -> Response {
+    let Ok(books) = sqlx::query!(
+        r#"
+        SELECT json_build_object(
+            'isbn', b.isbn,
+            'title', b.title,
+            'collections', jsonb_agg(DISTINCT c),
+            'authors', jsonb_agg(DISTINCT a),
+            'copies', COUNT(DISTINCT bc.id)
+        )
+        FROM books AS b
+            LEFT JOIN collection_books AS cb ON b.isbn = cb.book_isbn
+            LEFT JOIN collections AS c ON cb.collection_id = c.id
+
+            LEFT JOIN book_authors AS ba ON b.isbn = ba.book_isbn
+            LEFT JOIN authors AS a ON ba.author_id = a.id
+
+            LEFT JOIN book_copies AS bc ON b.isbn = bc.isbn
+        GROUP BY b.isbn;
+    "#
+    )
+    .fetch_all(&state.db)
+    .await
+    else {
+        error!("failed to fetch books from database using json_build_object");
+        return Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
+            .with_type(&state.config.base_url, ProblemType::InternalServerError)
+            .with_title("Failed to fetch books from database")
+            .into_response();
+    };
+
+    Json(
+        books
+            .into_iter()
+            .map(|r| r.json_build_object)
+            .collect::<Vec<_>>(),
+    )
+    .into_response()
+}
+
 pub fn router() -> StatefulRouter {
-    Router::new().route("/books", post(books_create))
+    Router::new()
+        .route("/books", get(books))
+        .route("/books", post(books_create))
 }

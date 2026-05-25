@@ -1,5 +1,4 @@
 use crate::domain::auth::Member;
-use crate::domain::auth::MemberRole;
 use crate::domain::isbn::Isbn13;
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
@@ -23,6 +22,7 @@ pub struct Book {
     pub title: String,
     pub authors: Vec<Author>,
     pub collections: Vec<Collection>,
+    pub copies: u32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -52,92 +52,21 @@ pub struct BookInsertRequest {
     pub collections: Vec<BookCollectionInsertRequest>,
 }
 
-impl Book {
-    // pub async fn insert(self, db: &PgPool) -> Result<(), sqlx::Error> {
-    //     // TODO: Insert Vecs
-    //     let mut tx = db.begin().await?;
-    //     let _result = sqlx::query(
-    //         r#"
-    //             INSERT INTO books (isbn, title)
-    //             VALUES ($1::isbn13, $2)
-    //         "#,
-    //     )
-    //     .bind(self.isbn.to_string())
-    //     .bind(&self.title)
-    //     .execute(&mut *tx)
-    //     .await?;
-    //
-    //     let mut qb_authors: QueryBuilder<Postgres> =
-    //         QueryBuilder::new(r#"INSERT INTO authors (id, first_name, last_name)"#);
-    //     qb_authors
-    //         .push_values(&self.authors, |mut b, author| {
-    //             b.push_bind(&author.author.id)
-    //                 .push_bind(&author.author.first_name)
-    //                 .push_bind(&author.author.last_name);
-    //         })
-    //         .push("ON CONFLICT DO NOTHING");
-    //
-    //     qb_authors.build().execute(&mut *tx).await?;
-    //
-    //     let mut qb_book_authors: QueryBuilder<Postgres> =
-    //         QueryBuilder::new(r#"INSERT INTO book_authors (book_isbn, author_id, priority)"#);
-    //     qb_book_authors
-    //         .push_values(self.authors, |mut b, author| {
-    //             b.push_bind(self.isbn.to_string())
-    //                 .push_bind(author.author.id)
-    //                 .push_bind(author.priority);
-    //         })
-    //         .push("ON CONFLICT DO NOTHING");
-    //
-    //     qb_book_authors.build().execute(&mut *tx).await?;
-    //
-    //     let mut qb_collections: QueryBuilder<Postgres> =
-    //         QueryBuilder::new(r#"INSERT INTO collections (id, name)"#);
-    //     qb_collections
-    //         .push_values(&self.collections, |mut b, coll| {
-    //             b.push_bind(&coll.id).push_bind(&coll.name);
-    //         })
-    //         .push("ON CONFLICT DO NOTHING");
-    //
-    //     qb_collections.build().execute(&mut *tx).await?;
-    //
-    //     let mut qb_collection_books: QueryBuilder<Postgres> =
-    //         QueryBuilder::new(r#"INSERT INTO collection_books (collection_id, book_isbn)"#);
-    //     qb_collection_books
-    //         .push_values(self.collections, |mut b, coll| {
-    //             b.push_bind(coll.id).push_bind(self.isbn.to_string());
-    //         })
-    //         .push("ON CONFLICT DO NOTHING");
-    //
-    //     tx.commit().await?;
-    //
-    //     Ok(())
-    // }
-}
-
-#[derive(Debug, Deserialize, Serialize, Clone, Copy, sqlx::Type)]
-#[sqlx(type_name = "book_author_priority")]
-pub enum BookAuthorPriority {
-    Primary,
-    Secondary,
-    Editor,
-}
-
 /// Represents a single copy of a book the library holds
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct BookCopy {
     id: i32,
     book: Book,
 }
 
-#[derive(Debug, Serialize, sqlx::Type)]
+#[derive(Debug, Serialize, Deserialize, sqlx::Type)]
 #[sqlx(type_name = "status")]
 pub enum LoanStatus {
     Borrowed,
     Returned,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Loan {
     pub id: String,
     pub member: Member,
@@ -151,98 +80,59 @@ pub struct Loan {
 impl Loan {
     /// Fetch all loans belonging to a member
     ///
-    /// Implementation naively fetches all loans belonging to a member initially then sends more
-    /// database requests to fill out the required attached data e.g. Author, whilst holding open a
-    /// transaction. May be better for performance to combine this into one database query with
-    /// aggregating functions to reduce round-trips and tx open time. However, the current implementation
-    /// still beats sending partial data to clients which need to later request more information over
-    /// the network, thereby increasing client-server round trips, which are more taxing than server
-    /// to database round trips.
+    /// Improved implementation now uses database's native JSON aggregation features to increase
+    /// efficiency and eliminate excessive round-trips.
     pub async fn by_member_id(db: &PgPool, member_id: &str) -> sqlx::Result<Vec<Self>> {
-        let mut tx = db.begin().await?;
         let data = sqlx::query!(
             r#"
-                SELECT
-                    loans.id AS "loan_id", loans.created_at, loans.due_at, loans.status AS "status: LoanStatus", loans.renew_count,
-                    members.id AS "member_id", members.first_name, members.last_name, members.role AS "member_role: MemberRole", members.created_at AS "member_created_at",
-                    book_copies.id AS "book_copy_id", book_copies.isbn AS "isbn: Isbn13",
-                    books.title
-                FROM loans
-                    JOIN members ON members.id = loans.member_id
-                    JOIN book_copies ON book_copies.id = loans.book_copy
-                    JOIN books ON book_copies.isbn = books.isbn
-                WHERE loans.member_id = $1
-            "#,
-            member_id
-        ).fetch_all(&mut *tx).await?;
+            SELECT json_build_object(
+               'id', l.id,
+               'created_at', l.created_at,
+               'due_at', l.due_at,
+               'status', l.status,
+               'renew_count', l.renew_count,
+               'member', to_jsonb(m),
+               'book_copy', json_build_object(
+                       'isbn', b.isbn,
+                       'title', b.title,
+                       'collections', jsonb_agg(DISTINCT c),
+                       'authors', jsonb_agg(DISTINCT a),
+                       'copies', COUNT(DISTINCT abc.id)
+                   )
+               )
+            FROM loans AS l
+                JOIN members AS m ON l.member_id = m.id
+                JOIN book_copies AS bc ON l.book_copy = bc.id
 
-        let mut loans: Vec<Loan> = vec![];
-        for d in data {
-            let isbn = d.isbn.to_string();
-            // note: cannot be try_join!'ed due to mutable borrow of tx
-            let authors = sqlx::query!(
-                r#"
-                    SELECT authors.id, authors.first_name, authors.last_name
-                    FROM authors
-                    JOIN book_authors ON book_authors.author_id = authors.id
-                    WHERE book_authors.book_isbn = $1::isbn13
-                "#,
-                isbn as _
-            )
-            .fetch_all(&mut *tx)
-            .await?;
-            let collections = sqlx::query!(
-                r#"
-                    SELECT collections.id, collections.name FROM collections
-                    JOIN collection_books ON collection_books.collection_id = collections.id
-                    WHERE collection_books.book_isbn = $1::isbn13
-                "#,
-                isbn as _
-            )
-            .fetch_all(&mut *tx)
-            .await?;
+                -- resolve books
+                JOIN books AS b ON bc.isbn = b.isbn
+                JOIN collection_books AS cb ON b.isbn = cb.book_isbn
+                JOIN collections AS c ON cb.collection_id = c.id
+                JOIN book_authors AS ba ON b.isbn = ba.book_isbn
+                JOIN authors AS a ON ba.author_id = a.id
+                JOIN book_copies AS abc ON b.isbn = bc.isbn
+            WHERE l.member_id = $1
+            GROUP BY l.id, b.isbn, m.id
+            "#, member_id
+        )
+        .fetch_all(db)
+        .await?;
 
-            let loan = Loan {
-                id: d.loan_id,
-                due_at: d.due_at,
-                renew_count: d.renew_count,
-                status: d.status,
-                member: Member {
-                    id: d.member_id,
-                    role: d.member_role,
-                    first_name: d.first_name,
-                    last_name: d.last_name,
-                    created_at: d.member_created_at,
-                },
-                book_copy: BookCopy {
-                    id: d.book_copy_id,
-                    book: Book {
-                        isbn: d.isbn,
-                        title: d.title,
-                        authors: authors
-                            .iter()
-                            .map(|a| Author {
-                                id: a.id.clone(),
-                                first_name: a.first_name.clone(),
-                                last_name: a.last_name.clone(),
-                            })
-                            .collect(),
-                        collections: collections
-                            .iter()
-                            .map(|c| Collection {
-                                id: c.id.clone(),
-                                name: c.name.clone(),
-                            })
-                            .collect(),
-                    },
-                },
-                created_at: d.created_at,
-            };
-            loans.push(loan);
-        }
+        let loans = data
+            .into_iter()
+            .map(|v| {
+                serde_json::from_value(v.json_build_object.unwrap_or_default())
+                    .expect("database returned invalid json")
+            })
+            .collect();
 
         Ok(loans)
     }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LoanRequest {
+    pub book_copy_id: i32,
 }
 
 #[derive(Debug, Serialize, sqlx::Type)]

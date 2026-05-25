@@ -1,22 +1,23 @@
-use crate::domain::library::Loan;
+use crate::domain::auth::MemberRole;
+use crate::domain::library::{Loan, LoanRequest};
+use crate::extractors::guards::MemberGuard;
+use crate::extractors::json::Json;
+use crate::problem::types::ProblemType;
+use crate::problem::Problem;
+use crate::state::{StatefulRouter, WrappedState};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
 use axum::Router;
-use axum::routing::get;
+use cuid::cuid2;
 use serde::{Deserialize, Deserializer};
-use crate::domain::auth::MemberRole;
-use crate::extractors::guards::MemberGuard;
-use crate::extractors::json::Json;
-use crate::problem::Problem;
-use crate::problem::types::ProblemType;
-use crate::state::{StatefulRouter, WrappedState};
 
 /// MemberId is not checked for validity
 #[derive(Debug)]
 enum MemberIdOrMe {
     Me,
-    MemberId(String)
+    MemberId(String),
 }
 
 impl<'de> Deserialize<'de> for MemberIdOrMe {
@@ -36,29 +37,33 @@ impl<'de> Deserialize<'de> for MemberIdOrMe {
 
 /// Get a member's loans
 #[instrument(skip(state))]
-async fn loans(State(state): WrappedState, Path(target_id): Path<MemberIdOrMe>, MemberGuard(member): MemberGuard) -> Result<Response ,Response> {
+async fn loans(
+    State(state): WrappedState,
+    Path(target_id): Path<MemberIdOrMe>,
+    MemberGuard(member): MemberGuard,
+) -> Result<Response, Response> {
     use MemberIdOrMe::*;
 
     match target_id {
         Me => {
-            let loans = Loan::by_member_id(&state.db, &member.id).await.map_err(|err| {
-                error!(%err, "failed to fetch loans");
-                Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
-                    .with_title("Failed to fetch loans. Try again later.")
-                    .with_type(&state.config.base_url, ProblemType::InternalServerError)
-                    .into_response()
-            })?;
+            let loans = Loan::by_member_id(&state.db, &member.id)
+                .await
+                .map_err(|err| {
+                    error!(%err, "failed to fetch loans");
+                    Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
+                        .with_title("Failed to fetch loans. Try again later.")
+                        .with_type(&state.config.base_url, ProblemType::InternalServerError)
+                        .into_response()
+                })?;
 
             Ok(Json(loans).into_response())
         }
         MemberId(target_id) => {
             if target_id.is_empty() {
-                return Err(
-                    Problem::new(StatusCode::BAD_REQUEST)
-                        .with_title("Invalid id specified")
-                        .with_type(&state.config.base_url, ProblemType::InvalidParameter)
-                        .into_response()
-                )
+                return Err(Problem::new(StatusCode::BAD_REQUEST)
+                    .with_title("Invalid id specified")
+                    .with_type(&state.config.base_url, ProblemType::InvalidParameter)
+                    .into_response());
             }
 
             if member.role < MemberRole::Librarian && target_id != member.id {
@@ -66,24 +71,148 @@ async fn loans(State(state): WrappedState, Path(target_id): Path<MemberIdOrMe>, 
                     .with_title("This action is restricted to Librarians or higher")
                     .with_detail("Only Librarians or higher can see the loans of other patrons")
                     .with_type(&state.config.base_url, ProblemType::AuthNoPermission)
-                    .into_response())
+                    .into_response());
             }
 
-            let loans = Loan::by_member_id(&state.db, &target_id).await.map_err(|err| {
-                error!(%err, "failed to fetch loans (librarian side)");
-                Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
-                    .with_title("Failed to fetch loans. Try again later.")
-                    .with_type(&state.config.base_url, ProblemType::InternalServerError)
-                    .into_response()
-            })?;
+            let loans = Loan::by_member_id(&state.db, &target_id)
+                .await
+                .map_err(|err| {
+                    error!(%err, "failed to fetch loans (librarian side)");
+                    Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
+                        .with_title("Failed to fetch loans. Try again later.")
+                        .with_type(&state.config.base_url, ProblemType::InternalServerError)
+                        .into_response()
+                })?;
 
             Ok(Json(loans).into_response())
-
         }
     }
 }
 
+#[instrument(skip(state, payload))]
+async fn borrow(
+    State(state): WrappedState,
+    Path(target): Path<MemberIdOrMe>,
+    MemberGuard(member): MemberGuard,
+    Json(payload): Json<LoanRequest>,
+) -> Response {
+    if member.role < MemberRole::Librarian {
+        return Problem::new(StatusCode::FORBIDDEN)
+            .with_title("This action is restricted to Librarians or higher")
+            .with_detail("Only Librarians or higher can authorise borrowing")
+            .with_type(&state.config.base_url, ProblemType::AuthNoPermission)
+            .into_response();
+    }
+
+    let target_id = {
+        use MemberIdOrMe::*;
+        match target {
+            Me => member.id,
+            MemberId(target) => target,
+        }
+    };
+
+    // required for double-booking prevention
+    let Ok(mut tx) = state
+        .db
+        .begin_with("BEGIN ISOLATION LEVEL SERIALIZABLE")
+        .await
+    else {
+        error!("failed to obtain serializable transaction for borrow");
+        return Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
+            .with_type(&state.config.base_url, ProblemType::InternalServerError)
+            .into_response();
+    };
+    // Check member for current suspensions
+    match sqlx::query!(
+        r#"
+        SELECT suspension_end FROM member_suspensions
+        WHERE
+            affected_member = $1
+            AND suspension_start < NOW() AND suspension_end > NOW()
+        ORDER BY suspension_end DESC
+        LIMIT 1; -- only need one current suspension
+    "#,
+        target_id
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    {
+        Ok(Some(suspension)) => {
+            // suspension
+            return Problem::new(StatusCode::FORBIDDEN)
+                .with_type(&state.config.base_url, ProblemType::AuthSuspended)
+                .with_title(format!(
+                    "You are suspended until {}",
+                    suspension.suspension_end
+                ))
+                .into_response();
+        }
+
+        Ok(None) => { /* no op */ }
+
+        Err(err) => {
+            error!(%err, "failed to fetch suspensions");
+            return Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
+                .with_type(&state.config.base_url, ProblemType::InternalServerError)
+                .into_response();
+        }
+    };
+
+    match sqlx::query!(
+        r#"
+        SELECT l.id AS "loan_id?", bc.id AS "book_copy_id"
+        FROM loans AS l
+            -- if the book copy doesn't exist, no loans can be linked to it (no rows will be returned)
+            -- otherwise l.id will be <null> if the book is not loaned out but the book copy exists
+            RIGHT JOIN book_copies AS bc ON l.book_copy = bc.id
+        WHERE bc.id = $1 AND l.status = 'Borrowed'
+        LIMIT 1; -- should only ever be one current loan but just to make sure
+    "#,
+        &payload.book_copy_id
+    )
+        .fetch_optional(&mut *tx)
+        .await {
+        Ok(None) => {
+            return Problem::new(StatusCode::NOT_FOUND)
+                .with_type(&state.config.base_url, ProblemType::BookNotFound)
+                .with_title("Invalid book copy ID provided")
+                .into_response()
+        }
+        Ok(Some(current_loan)) => {
+            if let Some(_) = current_loan.loan_id {
+                return Problem::new(StatusCode::CONFLICT)
+                    .with_type(&state.config.base_url, ProblemType::DuplicateError)
+                    .with_title("This book is already loaned out")
+                    .into_response();
+            }
+
+            // No current loan but book copy exists: proceed
+        }
+        Err(err) => {
+            error!(%err, "failed to fetch existing loans");
+            return Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
+                .with_type(&state.config.base_url, ProblemType::InternalServerError)
+                .into_response();
+        }
+    };
+
+    let loan_id = cuid2();
+    sqlx::query!(r#"
+        INSERT INTO loans (id, member_id, book_copy, due_at)
+        VALUES ($1, $2, $3, $4)
+    "#,
+        loan_id, target_id, payload.book_copy_id
+    )
+
+    ().into_response()
+}
+
+// "return" is a reserved keyword
+async fn unborrow() {}
+
 pub fn router() -> StatefulRouter {
     Router::new()
         .route("/{id}/loans", get(loans))
+        .route("/{id}/loans", post(borrow))
 }
