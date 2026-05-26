@@ -2,16 +2,17 @@ use crate::domain::auth::MemberRole;
 use crate::domain::library::{Loan, LoanRequest};
 use crate::extractors::guards::MemberGuard;
 use crate::extractors::json::Json;
-use crate::problem::types::ProblemType;
 use crate::problem::Problem;
+use crate::problem::types::ProblemType;
 use crate::state::{StatefulRouter, WrappedState};
+use axum::Router;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::Router;
 use cuid::cuid2;
 use serde::{Deserialize, Deserializer};
+use time::{Duration, OffsetDateTime};
 
 /// MemberId is not checked for validity
 #[derive(Debug)]
@@ -198,14 +199,77 @@ async fn borrow(
     };
 
     let loan_id = cuid2();
-    sqlx::query!(r#"
+    let due_at = OffsetDateTime::now_utc() + Duration::days(14);
+    if let Err(err) = sqlx::query!(
+        r#"
         INSERT INTO loans (id, member_id, book_copy, due_at)
         VALUES ($1, $2, $3, $4)
     "#,
-        loan_id, target_id, payload.book_copy_id
+        &loan_id,
+        target_id,
+        payload.book_copy_id,
+        due_at
     )
+    .fetch_one(&mut *tx)
+    .await
+    {
+        error!(%err, "failed to insert loan in tx, rolling back");
+        return Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
+            .with_type(&state.config.base_url, ProblemType::InternalServerError)
+            .into_response();
+    };
 
-    ().into_response()
+    // Build JSON
+    let Ok(json) = sqlx::query!(
+        r#"
+            SELECT json_build_object(
+               'id', l.id,
+               'created_at', l.created_at,
+               'due_at', l.due_at,
+               'status', l.status,
+               'renew_count', l.renew_count,
+               'member', to_jsonb(m),
+               'book_copy', json_build_object(
+                       'isbn', b.isbn,
+                       'title', b.title,
+                       'collections', jsonb_agg(DISTINCT c),
+                       'authors', jsonb_agg(DISTINCT a),
+                       'copies', COUNT(DISTINCT abc.id)
+                   )
+               )
+            FROM loans AS l
+                JOIN members AS m ON l.member_id = m.id
+                JOIN book_copies AS bc ON l.book_copy = bc.id
+
+                -- resolve books
+                JOIN books AS b ON bc.isbn = b.isbn
+                JOIN collection_books AS cb ON b.isbn = cb.book_isbn
+                JOIN collections AS c ON cb.collection_id = c.id
+                JOIN book_authors AS ba ON b.isbn = ba.book_isbn
+                JOIN authors AS a ON ba.author_id = a.id
+                JOIN book_copies AS abc ON b.isbn = bc.isbn
+            WHERE l.id = $1
+            GROUP BY l.id, b.isbn, m.id
+            "#,
+        loan_id
+    )
+    .fetch_one(&mut *tx)
+    .await
+    .map(|r| Json(r.json_build_object)) else {
+        error!("Failed to build JSON representation");
+        return Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
+            .with_type(&state.config.base_url, ProblemType::InternalServerError)
+            .into_response();
+    };
+
+    if let Err(err) = tx.commit().await {
+        error!(%err, "failed to commit transaction");
+        return Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
+            .with_type(&state.config.base_url, ProblemType::InternalServerError)
+            .into_response();
+    };
+
+    json.into_response()
 }
 
 // "return" is a reserved keyword
