@@ -283,6 +283,7 @@ async fn books(State(state): WrappedState, Query(query): Query<AutocompleteReque
 
             LEFT JOIN book_copies AS bc ON b.isbn = bc.isbn
         WHERE
+            ($1 = '') OR -- needed to return all books if search is empty
             ($1 != '' AND b.title ILIKE '%' || $1 || '%') OR
             ($1 != '' AND a.first_name ILIKE '%' || $1 || '%') OR
             ($1 != '' AND a.last_name ILIKE '%' || $1 || '%')
