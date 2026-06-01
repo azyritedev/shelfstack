@@ -1,17 +1,18 @@
 use crate::domain::auth::MemberRole;
+use crate::domain::autocomplete::AutocompleteRequest;
 use crate::domain::library::{
     BookAuthorInsertRequest, BookCollectionInsertRequest, BookInsertRequest,
 };
 use crate::extractors::guards::MemberGuard;
 use crate::extractors::json::Json;
-use crate::problem::types::ProblemType;
 use crate::problem::Problem;
+use crate::problem::types::ProblemType;
 use crate::state::{StatefulRouter, WrappedState};
-use axum::extract::State;
+use axum::Router;
+use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::Router;
 use cuid::cuid2;
 use sqlx::{Postgres, QueryBuilder};
 
@@ -26,6 +27,22 @@ async fn books_create(
             .with_title("This action is restricted to Librarians or higher")
             .with_detail("Only Librarians or higher can add books to the catalogue")
             .with_type(&state.config.base_url, ProblemType::AuthNoPermission)
+            .into_response();
+    }
+
+    if payload.collections.is_empty() {
+        return Problem::new(StatusCode::BAD_REQUEST)
+            .with_title("Empty collections array")
+            .with_detail("Books must belong to at least one collection")
+            .with_type(&state.config.base_url, ProblemType::InvalidPayload)
+            .into_response();
+    }
+
+    if payload.authors.is_empty() {
+        return Problem::new(StatusCode::BAD_REQUEST)
+            .with_title("Empty authors array")
+            .with_detail("Books must have at least one author")
+            .with_type(&state.config.base_url, ProblemType::InvalidPayload)
             .into_response();
     }
 
@@ -240,7 +257,14 @@ async fn books_create(
     (StatusCode::NO_CONTENT, ()).into_response()
 }
 
-async fn books(State(state): WrappedState) -> Response {
+#[instrument(skip_all)]
+async fn book_update(State(state): WrappedState) -> Response {
+    todo!()
+}
+
+async fn books(State(state): WrappedState, Query(query): Query<AutocompleteRequest>) -> Response {
+    let search = query.search.unwrap_or_default();
+
     let Ok(books) = sqlx::query!(
         r#"
         SELECT json_build_object(
@@ -258,8 +282,14 @@ async fn books(State(state): WrappedState) -> Response {
             LEFT JOIN authors AS a ON ba.author_id = a.id
 
             LEFT JOIN book_copies AS bc ON b.isbn = bc.isbn
+        WHERE
+            ($1 != '' AND b.title ILIKE '%' || $1 || '%') OR
+            ($1 != '' AND a.first_name ILIKE '%' || $1 || '%') OR
+            ($1 != '' AND a.last_name ILIKE '%' || $1 || '%')
+
         GROUP BY b.isbn;
-    "#
+    "#,
+        search.trim()
     )
     .fetch_all(&state.db)
     .await

@@ -52,6 +52,12 @@ pub struct BookInsertRequest {
     pub collections: Vec<BookCollectionInsertRequest>,
 }
 
+pub struct BookUpdateRequest {
+    pub title: Option<String>,
+    pub authors: Vec<BookAuthorInsertRequest>,
+    pub collections: Vec<BookCollectionInsertRequest>,
+}
+
 /// Represents a single copy of a book the library holds
 #[derive(Debug, Serialize, Deserialize)]
 pub struct BookCopy {

@@ -16,6 +16,7 @@ pub enum ProblemType {
     BookNotFound,
     DuplicateError,
     JsonDeserializationError,
+    InvalidPayload,
     InvalidParameter,
     InternalServerError
 }
@@ -39,6 +40,7 @@ impl ProblemType {
             Self::BookNotFound => "Book not found",
             Self::DuplicateError => "That record already exists",
             Self::JsonDeserializationError => "JSON deserialization error",
+            Self::InvalidPayload => "Payload body invalid",
             Self::InvalidParameter => "Invalid parameter",
             Self::InternalServerError => "Internal server error",
         }
