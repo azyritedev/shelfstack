@@ -77,7 +77,9 @@ pub struct Loan {
     pub id: String,
     pub member: Member,
     pub book_copy: BookCopy,
+    #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
     pub due_at: OffsetDateTime,
     pub status: LoanStatus,
     pub renew_count: i32,

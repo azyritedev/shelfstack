@@ -1,20 +1,20 @@
 use crate::domain::auth::MemberRole;
 use crate::domain::autocomplete::AutocompleteRequest;
-use crate::domain::library::{
-    BookAuthorInsertRequest, BookCollectionInsertRequest, BookInsertRequest,
-};
+use crate::domain::library::{BookAuthorInsertRequest, BookCollectionInsertRequest, BookInsertRequest, Loan};
 use crate::extractors::guards::MemberGuard;
 use crate::extractors::json::Json;
-use crate::problem::Problem;
 use crate::problem::types::ProblemType;
+use crate::problem::Problem;
 use crate::state::{StatefulRouter, WrappedState};
-use axum::Router;
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use axum::Router;
 use cuid::cuid2;
+use serde::Serialize;
 use sqlx::{Postgres, QueryBuilder};
+use time::OffsetDateTime;
 
 #[instrument(skip_all)]
 async fn books_create(
@@ -311,8 +311,156 @@ async fn books(State(state): WrappedState, Query(query): Query<AutocompleteReque
     .into_response()
 }
 
+#[derive(Debug, Serialize)]
+#[serde(tag = "status")]
+enum BookCopyResponse {
+    LoanedOut {
+        title: String,
+        #[serde(with = "time::serde::rfc3339")]
+        due_at: OffsetDateTime,
+    },
+    NotFound,
+    Ok {
+        title: String,
+    },
+}
+
+/// Get the state of a book copy
+async fn book_copy(State(state): WrappedState, Path(copy_id): Path<i32>) -> Response {
+    if !copy_id.is_positive() {
+        return Problem::new(StatusCode::BAD_REQUEST)
+            .with_type(&state.config.base_url, ProblemType::InvalidParameter)
+            .with_title("Invalid book copy id")
+            .with_detail("Book copy id must be >= 1")
+            .into_response();
+    }
+
+    let Ok(mut tx) = state.db.begin_with("BEGIN READ ONLY;").await else {
+        error!("failed to obtain tx");
+        return Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
+            .with_type(&state.config.base_url, ProblemType::InternalServerError)
+            .into_response();
+    };
+
+    let Ok(Some(book)) = sqlx::query!(
+        r#"
+        SELECT b.title FROM book_copies bc
+            JOIN books b ON b.isbn = bc.isbn
+        WHERE bc.id = $1;
+    "#,
+        copy_id
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    else {
+        // Book copy doesn't exist
+        return Json(BookCopyResponse::NotFound).into_response();
+    };
+
+    let Ok(current_loan) = sqlx::query!(
+        r#"
+        SELECT id, due_at FROM loans
+        WHERE
+            book_copy = $1 AND
+            created_at < NOW() AND
+            status = 'Borrowed'
+        LIMIT 1; -- only one current loan should ever exist for a book copy but just to be safe
+    "#,
+        copy_id
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    else {
+        error!("failed to fetch book copies");
+        return Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
+            .with_type(&state.config.base_url, ProblemType::InternalServerError)
+            .into_response();
+    };
+
+    if let Some(loan) = current_loan {
+        let data = BookCopyResponse::LoanedOut {
+            title: book.title,
+            due_at: loan.due_at,
+        };
+        return Json(data).into_response();
+    }
+
+    let data = BookCopyResponse::Ok { title: book.title };
+
+    Json(data).into_response()
+}
+
+/// Fetch all loans
+async fn loans(State(state): WrappedState, MemberGuard(member): MemberGuard) -> Response {
+    if member.role < MemberRole::Librarian {
+        return Problem::new(StatusCode::FORBIDDEN)
+            .with_title("This action is restricted to Librarians or higher")
+            .with_detail("Only Librarians or higher can look up all loans.")
+            .with_type(&state.config.base_url, ProblemType::AuthNoPermission)
+            .into_response();
+    }
+
+    let Ok(loans) = sqlx::query!(
+        r#"
+            SELECT DISTINCT ON (l.id) json_build_object(
+               'id', l.id,
+               'created_at', l.created_at,
+               'due_at', l.due_at,
+               'status', l.status,
+               'renew_count', l.renew_count,
+               'member', to_jsonb(m),
+               'book_copy', json_build_object(
+                       'id', abc.id,
+                       'book', json_build_object(
+                            'isbn', b.isbn,
+                            'title', b.title,
+                            'collections', jsonb_agg(DISTINCT c),
+                            'authors', jsonb_agg(DISTINCT a),
+                            'copies', COUNT(DISTINCT abc.id)
+                       )
+                   )
+               )
+            FROM loans AS l
+                JOIN members AS m ON l.member_id = m.id
+                JOIN book_copies AS bc ON l.book_copy = bc.id
+
+                -- resolve books
+                JOIN books AS b ON bc.isbn = b.isbn
+                JOIN collection_books AS cb ON b.isbn = cb.book_isbn
+                JOIN collections AS c ON cb.collection_id = c.id
+                JOIN book_authors AS ba ON b.isbn = ba.book_isbn
+                JOIN authors AS a ON ba.author_id = a.id
+                JOIN book_copies AS abc ON b.isbn = bc.isbn
+            WHERE status = 'Borrowed'
+            GROUP BY l.id, b.isbn, m.id, abc.id
+            ORDER BY l.id DESC -- to pick DISTINCT survivors
+    "#
+    )
+    .fetch_all(&state.db)
+    .await
+    else {
+        error!("failed to fetch all loans");
+        return Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
+            .with_type(&state.config.base_url, ProblemType::InternalServerError)
+            .into_response();
+    };
+
+    let parsed_loans: Vec<Loan> = loans.into_iter()
+        .map(|v| {
+            serde_json::from_value(v.json_build_object.unwrap_or_default())
+                .expect("database returned invalid json")
+        })
+        .collect();
+
+    dbg!(&parsed_loans);
+
+    Json(parsed_loans).into_response()
+}
+
 pub fn router() -> StatefulRouter {
     Router::new()
         .route("/books", get(books))
+        .route("/books/copy/{id}", get(book_copy))
         .route("/books", post(books_create))
+        .route("/loans", get(loans))
 }
