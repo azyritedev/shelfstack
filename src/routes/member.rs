@@ -2,16 +2,16 @@ use crate::domain::auth::MemberRole;
 use crate::domain::library::{Loan, LoanRequest};
 use crate::extractors::guards::MemberGuard;
 use crate::extractors::json::Json;
-use crate::problem::Problem;
 use crate::problem::types::ProblemType;
+use crate::problem::Problem;
 use crate::state::{StatefulRouter, WrappedState};
-use axum::Router;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use axum::Router;
 use cuid::cuid2;
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use time::{Duration, OffsetDateTime};
 
 /// MemberId is not checked for validity
@@ -163,12 +163,12 @@ async fn borrow(
     match sqlx::query!(
         r#"
         SELECT l.id AS "loan_id?", bc.id AS "book_copy_id"
-        FROM loans AS l
+        FROM book_copies bc
             -- if the book copy doesn't exist, no loans can be linked to it (no rows will be returned)
             -- otherwise l.id will be <null> if the book is not loaned out but the book copy exists
-            RIGHT JOIN book_copies AS bc ON l.book_copy = bc.id
-        WHERE bc.id = $1 AND l.status = 'Borrowed'
-        LIMIT 1; -- should only ever be one current loan but just to make sure
+            LEFT JOIN loans l ON l.book_copy = bc.id AND l.status = 'Borrowed'
+        WHERE bc.id = $1
+        LIMIT 1;-- should only ever be one current loan but just to make sure
     "#,
         &payload.book_copy_id
     )
@@ -210,7 +210,7 @@ async fn borrow(
         payload.book_copy_id,
         due_at
     )
-    .fetch_one(&mut *tx)
+    .execute(&mut *tx)
     .await
     {
         error!(%err, "failed to insert loan in tx, rolling back");
@@ -275,8 +275,105 @@ async fn borrow(
 // "return" is a reserved keyword
 async fn unborrow() {}
 
+#[derive(Debug, Serialize)]
+#[serde(tag = "status")]
+enum MemberDetailsResponse {
+    Suspended {
+        first_name: String,
+        last_name: String,
+        #[serde(with = "time::serde::rfc3339")]
+        until: OffsetDateTime,
+    },
+    Ok {
+        first_name: String,
+        last_name: String,
+    },
+    NotFound,
+}
+
+async fn details(
+    State(state): WrappedState,
+    MemberGuard(member): MemberGuard,
+    Path(member_id): Path<String>,
+) -> Response {
+    // No "Me" needed, since /whoami already exists. This is purely for admins/librarians to look
+    // up member details
+
+    if member.role < MemberRole::Librarian {
+        return Problem::new(StatusCode::FORBIDDEN)
+            .with_title("This action is restricted to Librarians or higher")
+            .with_detail("Only Librarians or higher can look up member details")
+            .with_type(&state.config.base_url, ProblemType::AuthNoPermission)
+            .into_response();
+    }
+
+    let Ok(mut tx) = state.db.begin_with(r#"BEGIN READ ONLY;"#).await else {
+        error!("failed to obtain tx for member details");
+        return Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
+            .with_type(&state.config.base_url, ProblemType::InternalServerError)
+            .into_response();
+    };
+
+    let Ok(member) = sqlx::query!(
+        r#"
+        SELECT first_name, last_name FROM members
+        WHERE id = $1
+    "#,
+        &member_id
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    else {
+        error!("failed to fetch member details");
+        return Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
+            .with_type(&state.config.base_url, ProblemType::InternalServerError)
+            .into_response();
+    };
+
+    let Ok(suspension) = sqlx::query!(
+        r#"
+        SELECT suspension_end FROM member_suspensions
+        WHERE
+            suspension_end > NOW() AND
+            affected_member = $1
+        ORDER BY suspension_end DESC
+        LIMIT 1;
+    "#,
+        &member_id
+    )
+    .fetch_optional(&mut *tx)
+    .await
+    else {
+        error!("failed to fetch member suspension details");
+        return Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
+            .with_type(&state.config.base_url, ProblemType::InternalServerError)
+            .into_response();
+    };
+
+    if let Some(member) = member {
+        if let Some(current_suspension) = suspension {
+            let data = MemberDetailsResponse::Suspended {
+                first_name: member.first_name,
+                last_name: member.last_name,
+                until: current_suspension.suspension_end,
+            };
+
+            return Json(data).into_response();
+        }
+
+        Json(MemberDetailsResponse::Ok {
+            first_name: member.first_name,
+            last_name: member.last_name,
+        })
+        .into_response()
+    } else {
+        Json(MemberDetailsResponse::NotFound).into_response()
+    }
+}
+
 pub fn router() -> StatefulRouter {
     Router::new()
         .route("/{id}/loans", get(loans))
         .route("/{id}/loans", post(borrow))
+        .route("/{id}", get(details))
 }
