@@ -452,8 +452,6 @@ async fn loans(State(state): WrappedState, MemberGuard(member): MemberGuard) -> 
         })
         .collect();
 
-    dbg!(&parsed_loans);
-
     Json(parsed_loans).into_response()
 }
 

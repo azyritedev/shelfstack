@@ -58,7 +58,6 @@ impl Isbn13 {
             let mut isbn13 = format!("978{}", &cleaned_value[..9]);
             let check_digit = isbn13_calc_check(&isbn13);
             isbn13 = isbn13 + &check_digit.to_string();
-            dbg!("ISBN13", &isbn13);
 
             return Ok(Isbn13(isbn13))
         }
