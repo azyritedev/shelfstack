@@ -1,11 +1,12 @@
-use crate::domain::auth::MemberRole;
+use crate::domain::auth::{Member, MemberRole};
+use crate::domain::autocomplete::AutocompleteRequest;
 use crate::domain::library::{Loan, LoanRequest};
 use crate::extractors::guards::MemberGuard;
 use crate::extractors::json::Json;
 use crate::problem::types::ProblemType;
 use crate::problem::Problem;
 use crate::state::{StatefulRouter, WrappedState};
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -371,9 +372,83 @@ async fn details(
     }
 }
 
+#[derive(Debug, Serialize)]
+#[serde(tag = "status")]
+enum MemberStatus {
+    Ok {
+        member: Member,
+    },
+    Suspended {
+        member: Member,
+        #[serde(with = "time::serde::rfc3339")]
+        until: OffsetDateTime,
+    },
+}
+
+/// Fetch a list of all members
+async fn members(
+    State(state): WrappedState,
+    Query(query): Query<AutocompleteRequest>,
+    MemberGuard(member): MemberGuard,
+) -> Response {
+    if member.role < MemberRole::Librarian {
+        return Problem::new(StatusCode::FORBIDDEN)
+            .with_title("This action is restricted to Librarians or higher")
+            .with_detail("Only Librarians or higher can look up the member directory.")
+            .with_type(&state.config.base_url, ProblemType::AuthNoPermission)
+            .into_response();
+    }
+
+    let search = query.search.unwrap_or_default();
+
+    let Ok(members) = sqlx::query!(
+        r#"
+        SELECT
+            -- overrides requires due to flaky sqlx inference
+            m.id AS "id!",
+            m.first_name AS "first_name!",
+            m.last_name AS "last_name!",
+            m.role AS "role!: MemberRole",
+            m.created_at AS "created_at!",
+            mc.suspension_end AS "suspension_end?"
+        FROM members m
+                    LEFT JOIN member_suspensions mc ON mc.affected_member = m.id AND suspension_end > NOW()
+        WHERE
+            ($1 = '') OR -- return all if query empty
+            ($1 != '' AND m.first_name ILIKE '%' || $1 || '%') OR
+            ($1 != '' AND m.last_name ILIKE '%' || $1 || '%')
+        "#, search
+    ).fetch_all(&state.db).await else {
+                error!("failed to fetch member directory");
+        return Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
+            .with_type(&state.config.base_url, ProblemType::InternalServerError)
+            .into_response();
+    };
+
+    let members_status = members
+        .into_iter()
+        .map(|r| {
+            let member = Member {
+                id: r.id,
+                first_name: r.first_name,
+                last_name: r.last_name,
+                role: r.role,
+                created_at: r.created_at,
+            };
+            if let Some(until) = r.suspension_end {
+                return MemberStatus::Suspended { until, member };
+            }
+            return MemberStatus::Ok { member };
+        })
+        .collect::<Vec<_>>();
+
+    Json(members_status).into_response()
+}
+
 pub fn router() -> StatefulRouter {
     Router::new()
         .route("/{id}/loans", get(loans))
         .route("/{id}/loans", post(borrow))
         .route("/{id}", get(details))
+        .route("/", get(members))
 }
