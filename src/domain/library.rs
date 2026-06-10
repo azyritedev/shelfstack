@@ -90,10 +90,14 @@ impl Loan {
     ///
     /// Improved implementation now uses database's native JSON aggregation features to increase
     /// efficiency and eliminate excessive round-trips.
-    pub async fn by_member_id(db: &PgPool, member_id: &str) -> sqlx::Result<Vec<Self>> {
+    pub async fn by_member_id(
+        db: &PgPool,
+        member_id: &str,
+        show_returned: bool,
+    ) -> sqlx::Result<Vec<Self>> {
         let data = sqlx::query!(
             r#"
-            SELECT json_build_object(
+            SELECT DISTINCT ON (l.id) json_build_object(
                'id', l.id,
                'created_at', l.created_at,
                'due_at', l.due_at,
@@ -101,11 +105,14 @@ impl Loan {
                'renew_count', l.renew_count,
                'member', to_jsonb(m),
                'book_copy', json_build_object(
-                       'isbn', b.isbn,
-                       'title', b.title,
-                       'collections', jsonb_agg(DISTINCT c),
-                       'authors', jsonb_agg(DISTINCT a),
-                       'copies', COUNT(DISTINCT abc.id)
+                       'id', abc.id,
+                       'book', json_build_object(
+                            'isbn', b.isbn,
+                            'title', b.title,
+                            'collections', jsonb_agg(DISTINCT c),
+                            'authors', jsonb_agg(DISTINCT a),
+                            'copies', COUNT(DISTINCT abc.id)
+                       )
                    )
                )
             FROM loans AS l
@@ -119,9 +126,12 @@ impl Loan {
                 JOIN book_authors AS ba ON b.isbn = ba.book_isbn
                 JOIN authors AS a ON ba.author_id = a.id
                 JOIN book_copies AS abc ON b.isbn = bc.isbn
-            WHERE l.member_id = $1
-            GROUP BY l.id, b.isbn, m.id
-            "#, member_id
+            WHERE l.member_id = $1 AND ($2 OR status = 'Borrowed')
+            GROUP BY l.id, b.isbn, m.id, abc.id
+            ORDER BY l.id DESC -- to pick DISTINCT survivors
+            "#,
+            member_id,
+            show_returned
         )
         .fetch_all(db)
         .await?;

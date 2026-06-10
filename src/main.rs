@@ -46,8 +46,13 @@ async fn main() {
         exit(1);
     };
 
+    let origins = [
+        "http://localhost:3000".parse().unwrap(),
+        "https://library.astrial.org/".parse().unwrap()
+    ];
+
     let cors = CorsLayer::new()
-        .allow_origin("http://localhost:3000".parse::<HeaderValue>().unwrap())
+        .allow_origin(origins)
         .allow_methods([Method::GET, Method::POST, Method::PUT, Method::PATCH, Method::DELETE, Method::OPTIONS])
         .allow_headers([header::CONTENT_TYPE])
         .allow_credentials(true);

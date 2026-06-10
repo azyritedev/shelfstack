@@ -9,7 +9,7 @@ use crate::state::{StatefulRouter, WrappedState};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, patch, post};
 use axum::Router;
 use cuid::cuid2;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -37,18 +37,26 @@ impl<'de> Deserialize<'de> for MemberIdOrMe {
     }
 }
 
+#[derive(Debug, Deserialize)]
+struct LoanQueryParams {
+    returned: Option<bool>,
+}
+
 /// Get a member's loans
 #[instrument(skip(state))]
 async fn loans(
     State(state): WrappedState,
+    Query(params): Query<LoanQueryParams>,
     Path(target_id): Path<MemberIdOrMe>,
     MemberGuard(member): MemberGuard,
 ) -> Result<Response, Response> {
     use MemberIdOrMe::*;
 
+    let show_returned = params.returned.unwrap_or_default();
+
     match target_id {
         Me => {
-            let loans = Loan::by_member_id(&state.db, &member.id)
+            let loans = Loan::by_member_id(&state.db, &member.id, show_returned)
                 .await
                 .map_err(|err| {
                     error!(%err, "failed to fetch loans");
@@ -76,7 +84,7 @@ async fn loans(
                     .into_response());
             }
 
-            let loans = Loan::by_member_id(&state.db, &target_id)
+            let loans = Loan::by_member_id(&state.db, &target_id, show_returned)
                 .await
                 .map_err(|err| {
                     error!(%err, "failed to fetch loans (librarian side)");
@@ -416,10 +424,11 @@ async fn members(
         WHERE
             ($1 = '') OR -- return all if query empty
             ($1 != '' AND m.first_name ILIKE '%' || $1 || '%') OR
-            ($1 != '' AND m.last_name ILIKE '%' || $1 || '%')
+            ($1 != '' AND m.last_name ILIKE '%' || $1 || '%') OR
+            ($1 != '' AND LOWER(CONCAT(m.first_name, ' ', m.last_name)) = LOWER($1)) -- full name
         "#, search
     ).fetch_all(&state.db).await else {
-                error!("failed to fetch member directory");
+        error!("failed to fetch member directory");
         return Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
             .with_type(&state.config.base_url, ProblemType::InternalServerError)
             .into_response();
@@ -445,10 +454,67 @@ async fn members(
     Json(members_status).into_response()
 }
 
+#[derive(Debug, Deserialize)]
+struct MemberPatchRequest {
+    role: MemberRole,
+}
+
+async fn edit_member(
+    State(state): WrappedState,
+    MemberGuard(member): MemberGuard,
+    Path(member_id): Path<String>,
+    Json(payload): Json<MemberPatchRequest>,
+) -> Response {
+    if member.role < MemberRole::Librarian {
+        return Problem::new(StatusCode::FORBIDDEN)
+            .with_title("This action is restricted to Librarians or higher")
+            .with_detail("Only Librarians or higher can modify member details.")
+            .with_type(&state.config.base_url, ProblemType::AuthNoPermission)
+            .into_response();
+    }
+
+    if member.role < payload.role {
+        return Problem::new(StatusCode::FORBIDDEN)
+            .with_title("Insufficient permission levels")
+            .with_detail("Your own role is not high enough to confer those permissions")
+            .with_type(&state.config.base_url, ProblemType::AuthNoPermission)
+            .into_response();
+    }
+
+    if member_id == member.id {
+        return Problem::new(StatusCode::FORBIDDEN)
+            .with_title("Invalid change")
+            .with_detail("Cannot modify own permissions")
+            .with_type(&state.config.base_url, ProblemType::AuthNoPermission)
+            .into_response();
+    }
+
+    if let Err(err) = sqlx::query(
+        r#"
+        UPDATE members
+        SET role = $2
+        WHERE id = $1
+    "#,
+    )
+    .bind(member_id)
+    .bind(payload.role)
+    .execute(&state.db)
+    .await
+    {
+        error!(%err, "failed to update member role");
+        return Problem::new(StatusCode::INTERNAL_SERVER_ERROR)
+            .with_type(&state.config.base_url, ProblemType::InternalServerError)
+            .into_response();
+    };
+
+    StatusCode::NO_CONTENT.into_response()
+}
+
 pub fn router() -> StatefulRouter {
     Router::new()
         .route("/{id}/loans", get(loans))
         .route("/{id}/loans", post(borrow))
         .route("/{id}", get(details))
+        .route("/{id}", patch(edit_member))
         .route("/", get(members))
 }
